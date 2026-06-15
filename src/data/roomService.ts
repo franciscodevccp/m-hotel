@@ -52,3 +52,35 @@ export const SEED_ROOM_SERVICE: RoomServiceOrder[] = [
     paidBy: "Recepción · turno noche",
   },
 ];
+
+/**
+ * Minutos atrás (respecto del "ahora" del cliente) en que ocurrió cada hito de
+ * los pedidos sembrados. Se aplican al hidratar para que los cronómetros de la
+ * demo tengan sentido: rso-310 lleva demasiado pendiente (alerta de demora).
+ */
+const SEED_RS_MINUTES_AGO: Record<
+  string,
+  { created: number; received?: number; delivered?: number }
+> = {
+  "rso-310": { created: 34 }, // preparando, sin tomar en cocina → demorado
+  "rso-309": { created: 9, received: 6 }, // preparando, ya en cocina, a tiempo
+  "rso-308": { created: 72, received: 66, delivered: 58 }, // entregado sin cobrar
+  "rso-307": { created: 96, received: 90, delivered: 84 }, // entregado y pagado
+};
+
+/** Siembra las horas relativas de los pedidos en el cliente (cronómetros vivos). */
+export function seedRoomServiceTimes(orders: RoomServiceOrder[]): RoomServiceOrder[] {
+  const now = Date.now();
+  const at = (m?: number) => (m == null ? undefined : new Date(now - m * 60000).toISOString());
+  return orders.map((o) => {
+    const s = SEED_RS_MINUTES_AGO[o.id];
+    if (!s) return o;
+    return {
+      ...o,
+      createdAt: at(s.created) ?? o.createdAt,
+      receivedAt: s.received != null ? at(s.received) : o.receivedAt,
+      deliveredAt: s.delivered != null ? at(s.delivered) : o.deliveredAt,
+      paidAt: o.paid && s.delivered != null ? at(s.delivered) : o.paidAt,
+    };
+  });
+}

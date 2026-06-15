@@ -408,8 +408,9 @@ export interface RoomServiceOrder {
   total: number;
   notes?: string;
   status: RoomServiceStatus;
-  createdAt: string; // ISO
-  deliveredAt?: string; // ISO
+  createdAt: string; // ISO, cuándo se solicita
+  receivedAt?: string; // ISO, cuándo cocina toma el pedido para prepararlo
+  deliveredAt?: string; // ISO, cuándo se entrega
   user: string;
   // Cobro del pedido, independiente de la entrega: un pedido se puede entregar
   // antes o después de cobrarse; si se entrega sin cobrar, queda alertado.

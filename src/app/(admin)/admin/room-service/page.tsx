@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { ImagePlaceholder } from "@/components/ui/ImagePlaceholder";
@@ -54,6 +54,30 @@ const STATUS_ORDER: Record<RoomServiceStatus, number> = {
   cancelado: 2,
 };
 
+/** Sobre cuántos minutos un pedido en preparación se considera demorado. */
+const PREP_ALERT_MIN = 20;
+
+function minutesSince(iso: string, now: number | null): number | null {
+  if (now == null) return null;
+  return Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
+}
+
+function durationLabel(min: number): string {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+/** Demora de un pedido en preparación: minutos desde que se solicitó. */
+function orderDelay(
+  o: RoomServiceOrder,
+  now: number | null,
+): { mins: number | null; delayed: boolean } {
+  if (o.status !== "preparando") return { mins: null, delayed: false };
+  const mins = minutesSince(o.createdAt, now);
+  return { mins, delayed: mins != null && mins >= PREP_ALERT_MIN };
+}
+
 // Categorías del punto de venta táctil (pedido del cliente): cinco accesos
 // grandes que agrupan los grupos reales del catálogo.
 const POS_FILTERS: { id: string; label: string; groups?: string[]; category?: string }[] = [
@@ -89,6 +113,7 @@ export default function RoomServicePage() {
     products,
     charges,
     addRoomServiceOrder,
+    receiveRoomServiceOrder,
     chargeRoomServiceOrder,
     deliverRoomServiceOrder,
     cancelRoomServiceOrder,
@@ -107,6 +132,14 @@ export default function RoomServicePage() {
   const [chargeTip, setChargeTip] = useState<TipValue>({ amount: 0, method: "cash" });
   // Cancelación de un pedido (pide motivo, queda en auditoría).
   const [cancelling, setCancelling] = useState<RoomServiceOrder | null>(null);
+  // Cronómetro vivo: alimenta los tiempos y la alerta de demora.
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- siembra la hora actual (cronómetros en vivo)
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(t);
+  }, []);
 
   const list = [...roomService].sort((a, b) => {
     if (a.status !== b.status) return STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
@@ -117,6 +150,8 @@ export default function RoomServicePage() {
   // ninguna bandeja quede sin cobro por error.
   const unpaidDelivered = roomService.filter((o) => o.status === "entregado" && !o.paid);
   const pendingCharge = roomService.filter((o) => o.status !== "cancelado" && !o.paid).length;
+  // Demorados: pedidos en preparación que llevan demasiado tiempo pendientes.
+  const delayed = roomService.filter((o) => o.status === "preparando" && orderDelay(o, now).delayed);
 
   function roomNumber(id: string) {
     return rooms.find((r) => r.id === id)?.number ?? id;
@@ -183,39 +218,41 @@ export default function RoomServicePage() {
     setPrintMsg(ok ? null : POPUP_BLOCKED);
   }
 
-  /** Ticket de prueba: si sale completo y con corte, la impresora quedó reconocida. */
+  /** Ticket de prueba: imprime un comprobante completo de muestra (boucher). */
   function printTest() {
     const ok = printTicket(
-      comandaHtml({
+      comprobanteHtml({
         banner: "PRUEBA DE IMPRESORA",
+        folio: "000000",
         room: "Habitación 12",
         at: formatDateTime(new Date()),
         user: userLabel,
+        guestId: "18.659.727-3",
+        concept: "Jacuzzi Premium · Bloque 6 h",
         lines: [
-          { qty: 1, name: "Pizza Pepperoni", amount: 4500 },
+          { qty: 1, name: "Bloque 6 h", amount: 90000 },
           { qty: 2, name: "Cerveza Royal Guard 355 cc", amount: 6000 },
           { qty: 1, name: "Porción vaso espumante", amount: 3000 },
           { qty: 2, name: "Alkas", amount: null },
-          { qty: 1, name: "Habitación · bloque 6 h (pendiente)", amount: 90000 },
         ],
-        total: 103500,
-        notes: "Sin ají en la pizza.",
-        footer:
-          "Si este ticket salió completo, con corte y legible, la impresora térmica quedó reconocida.",
+        total: 99000,
+        method: "Efectivo",
+        received: 100000,
       }),
       "Prueba de impresora",
     );
     setPrintMsg(ok ? null : POPUP_BLOCKED);
   }
 
-  /** Comprobante de cobro (recibo), separado de la comanda de cocina. */
+  /** Comprobante de cobro (boucher), separado de la comanda de cocina. */
   function printComprobante(o: RoomServiceOrder, method: PaymentMethod, tipAmount: number) {
     const ok = printTicket(
       comprobanteHtml({
-        folio: `Pedido ${o.id}`,
+        folio: o.id.replace(/\D/g, "") || o.id,
         room: o.roomId ? `Habitación ${roomNumber(o.roomId)}` : "Pedido online",
         at: formatDateTime(new Date()),
         user: userLabel,
+        concept: "Room service",
         lines: o.items.map((it) => {
           const p = products.find((x) => x.id === it.productId);
           return {
@@ -227,6 +264,7 @@ export default function RoomServicePage() {
         total: o.total,
         method: PAY_LABEL[method],
         tip: tipAmount > 0 ? tipAmount : undefined,
+        received: method === "cash" ? o.total + tipAmount : undefined,
       }),
       "Comprobante de cobro",
     );
@@ -269,6 +307,22 @@ export default function RoomServicePage() {
         </div>
       )}
 
+      {/* Alerta: pedidos demorados (mucho tiempo en preparación) */}
+      {delayed.length > 0 && (
+        <div className="mb-5 border border-busy/60 bg-busy/10 px-4 py-3" role="alert">
+          <p className="text-sm font-semibold text-busy">
+            {delayed.length} pedido{delayed.length === 1 ? "" : "s"} demorado
+            {delayed.length === 1 ? "" : "s"} · entregar a la brevedad
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            {delayed
+              .map((o) => `Hab. ${roomNumber(o.roomId)} (${durationLabel(orderDelay(o, now).mins ?? 0)})`)
+              .join(" · ")}
+            . Supera los {PREP_ALERT_MIN} min en preparación.
+          </p>
+        </div>
+      )}
+
       {/* Alerta: pedidos entregados que quedaron sin cobrar */}
       {unpaidDelivered.length > 0 && (
         <div className="mb-5 border border-busy/50 bg-busy/10 px-4 py-3" role="alert">
@@ -285,11 +339,17 @@ export default function RoomServicePage() {
         </div>
       )}
 
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <div className="border border-line bg-surface/40 px-5 py-4">
           <span className="kicker text-dim">En preparación</span>
           <p className={cn("tnum mt-2 font-display text-2xl", preparing > 0 ? "text-clean" : "text-cream")}>
             {preparing}
+          </p>
+        </div>
+        <div className="border border-line bg-surface/40 px-5 py-4">
+          <span className="kicker text-dim">Demorados</span>
+          <p className={cn("tnum mt-2 font-display text-2xl", delayed.length > 0 ? "text-busy" : "text-cream")}>
+            {delayed.length}
           </p>
         </div>
         <div className="border border-line bg-surface/40 px-5 py-4">
@@ -317,10 +377,16 @@ export default function RoomServicePage() {
       ) : (
         <div className="border border-line bg-surface/40">
           <ul>
-            {list.map((o) => (
+            {list.map((o) => {
+              const delay = orderDelay(o, now);
+              const elapsedMin = o.status === "preparando" ? minutesSince(o.createdAt, now) : null;
+              return (
               <li
                 key={o.id}
-                className="flex items-start justify-between gap-4 border-b border-line px-5 py-4 last:border-b-0"
+                className={cn(
+                  "flex items-start justify-between gap-4 border-b border-line px-5 py-4 last:border-b-0",
+                  delay.delayed && "border-l-2 border-l-busy bg-busy/5",
+                )}
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -330,6 +396,11 @@ export default function RoomServicePage() {
                     <span className={cn("kicker", STATUS_CLASS[o.status])}>
                       {STATUS_LABEL[o.status]}
                     </span>
+                    {delay.delayed && (
+                      <span className="rounded-xs border border-busy/60 bg-busy/10 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-[0.1em] text-busy">
+                        Demorado · {durationLabel(delay.mins ?? 0)}
+                      </span>
+                    )}
                     {/* Estado de cobro, independiente de la entrega */}
                     {o.status !== "cancelado" &&
                       (o.paid ? (
@@ -348,10 +419,23 @@ export default function RoomServicePage() {
                       .join(" · ")}
                   </p>
                   {o.notes && <p className="mt-1 text-xs italic text-dim">“{o.notes}”</p>}
+                  {/* Hitos de tiempo: solicitado → recibido en cocina → entregado */}
                   <p className="mt-1 text-xs text-dim">
-                    {formatTime(new Date(o.createdAt))}
-                    {o.deliveredAt ? ` · Entregado ${formatTime(new Date(o.deliveredAt))}` : ""} · {o.user}
+                    Solicitado {formatTime(new Date(o.createdAt))}
+                    {o.receivedAt
+                      ? ` · Cocina ${formatTime(new Date(o.receivedAt))}`
+                      : o.status === "preparando"
+                        ? " · sin tomar en cocina"
+                        : ""}
+                    {o.deliveredAt ? ` · Entregado ${formatTime(new Date(o.deliveredAt))}` : ""}
                   </p>
+                  {elapsedMin != null && (
+                    <p className={cn("mt-0.5 text-xs", delay.delayed ? "font-semibold text-busy" : "text-dim")}>
+                      {delay.delayed ? "Lleva " : "En preparación "}
+                      {durationLabel(elapsedMin)}
+                      {delay.delayed ? " — entregar a la brevedad" : ""}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-2">
                   <span className="tnum text-sm text-gold">{formatCLP(o.total)}</span>
@@ -387,6 +471,15 @@ export default function RoomServicePage() {
                     )}
                     {o.status === "preparando" && (
                       <>
+                        {!o.receivedAt && (
+                          <button
+                            type="button"
+                            onClick={() => receiveRoomServiceOrder(o.id, userLabel, actor)}
+                            className="border border-line px-3 py-1.5 text-xs uppercase tracking-[0.14em] text-muted transition-colors hover:border-gold/70 hover:text-gold"
+                          >
+                            Recibir
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setCancelling(o)}
@@ -406,7 +499,8 @@ export default function RoomServicePage() {
                   </div>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </div>
       )}

@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { COURTESY_MENU, openingPackFor, type CourtesyItem } from "@/data/courtesies";
-import { SEED_GUESTS } from "@/data/guests";
+import { GuestRecognition } from "@/components/admin/GuestRecognition";
 import { IdScanModal } from "@/components/admin/IdScanModal";
 import { TipInput, type TipValue } from "@/components/admin/TipInput";
+import { ProductThumb } from "@/components/ui/ProductThumb";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { ImagePlaceholder } from "@/components/ui/ImagePlaceholder";
@@ -14,8 +15,8 @@ import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { DAY_LABELS, DURATION_LABELS, formatCLP, formatDateTime, formatTime } from "@/lib/format";
 import { exampleIdentity } from "@/lib/idScan";
 import { DURATIONS, getCategory, isBlackLine, priceFor } from "@/lib/pricing";
-import { comandaHtml, printTicket, type TicketLine } from "@/lib/printTicket";
-import { formatRut, normalizeRut } from "@/lib/rut";
+import { comandaHtml, comprobanteHtml, printTicket, type TicketLine } from "@/lib/printTicket";
+import { formatRut } from "@/lib/rut";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -61,6 +62,8 @@ export function RoomBoard() {
     rooms,
     blacklist,
     charges,
+    cleaningLog,
+    products,
     setRoomStatus,
     checkIn,
     checkOut,
@@ -101,26 +104,46 @@ export function RoomBoard() {
   // Con la pieza ocupada, el modal crece y las cortesías quedan a la vista al costado.
   const courtesySidebar = Boolean(current && current.status === "occupied" && !readOnly);
 
-  // Consulta automática contra la lista negra y el historial de huéspedes al
-  // escanear o escribir el RUT (bloqueado, restringido o frecuente).
-  const rutReady = guestRut.replace(/[^0-9kK]/g, "").length >= 7;
-  const blMatch = rutReady
-    ? blacklist.find((b) => b.rut && normalizeRut(b.rut) === normalizeRut(guestRut))
-    : undefined;
-  const guestMatch =
-    rutReady && !blMatch
-      ? SEED_GUESTS.find(
-          (g) =>
-            g.rut &&
-            normalizeRut(g.rut) === normalizeRut(guestRut) &&
-            (g.tags.includes("vip") || g.tags.includes("frecuente")),
-        )
-      : undefined;
+  // El reconocimiento automático del cliente (lista negra, frecuente/VIP o
+  // cualquier antecedente) vive en <GuestRecognition>, que se alimenta del RUT.
 
-  // Habitaciones con ticket de cobro pendiente: la marca "Por cobrar" del tablero.
-  const pendingByRoom = new Set(
-    charges.filter((c) => c.status === "pendiente").map((c) => c.roomId),
-  );
+  // Monto por cobrar por habitación (alimenta la marca "Por cobrar" y las alertas).
+  const pendingByRoom = new Map<string, number>();
+  for (const c of charges) {
+    if (c.status === "pendiente")
+      pendingByRoom.set(c.roomId, (pendingByRoom.get(c.roomId) ?? 0) + c.amount);
+  }
+
+  // Umbral de limpieza demorada: promedio del historial + 15 min de tolerancia.
+  const cleaningSlowAfterMin = (() => {
+    const withMin = cleaningLog.filter((e) => e.minutes != null);
+    const avg =
+      withMin.length > 0
+        ? Math.round(withMin.reduce((s, e) => s + (e.minutes ?? 0), 0) / withMin.length)
+        : 30;
+    return avg + 15;
+  })();
+
+  // Zona de alertas del tablero: piezas que requieren acción inmediata.
+  const alerts = rooms
+    .map((r) => {
+      const left =
+        r.status === "occupied" && r.occupiedUntil && now != null
+          ? Math.round((new Date(r.occupiedUntil).getTime() - now) / 60000)
+          : null;
+      const pend = pendingByRoom.get(r.id) ?? 0;
+      const cleanMin =
+        r.status === "cleaning" && now != null && (r.cleaningStartedAt ?? r.cleaningSince)
+          ? Math.round((now - new Date(r.cleaningStartedAt ?? r.cleaningSince!).getTime()) / 60000)
+          : null;
+      const reasons: string[] = [];
+      if (left != null && left <= 0) reasons.push("Sobre tiempo");
+      if (r.status === "occupied" && pend > 0) reasons.push(`Por cobrar ${formatCLP(pend)}`);
+      if (cleanMin != null && cleanMin > cleaningSlowAfterMin) reasons.push("Limpieza demorada");
+      if (r.status === "cleaning" && !r.cleaningAssignee) reasons.push("Aseo sin asignar");
+      return reasons.length > 0 ? { room: r, reasons } : null;
+    })
+    .filter((a): a is { room: (typeof rooms)[number]; reasons: string[] } => a !== null);
 
   // Cobro en pieza de la habitación abierta: lo pendiente lo cobra la camarera.
   const currentPending = current
@@ -204,15 +227,41 @@ export function RoomBoard() {
     );
   }
 
+  /** Imprime el comprobante de cobro (boucher) de la habitación. */
+  function printRoomComprobante(room: Room, paid: number, method: PaymentMethod, tipAmount: number) {
+    const pending = charges.filter((c) => c.roomId === room.id && c.status === "pendiente");
+    const category = getCategory(room.categoryId);
+    return printTicket(
+      comprobanteHtml({
+        folio: room.id.padStart(6, "0"),
+        room: `Habitación ${room.number}`,
+        at: formatDateTime(new Date()),
+        user: userLabel ?? "Recepción",
+        guestId: room.stay?.guestRut,
+        concept: room.stay ? `${category.name} · Bloque ${room.stay.duration} h` : category.name,
+        lines: pending.map((c) => ({ qty: 1, name: c.concept, amount: c.amount })),
+        total: paid,
+        method: PAY_METHODS.find((m) => m.value === method)?.label ?? method,
+        tip: tipAmount > 0 ? tipAmount : undefined,
+        received: method === "cash" ? paid + tipAmount : undefined,
+      }),
+      "Comprobante de cobro",
+    );
+  }
+
   /** Cobra todos los tickets pendientes de la pieza sin liberarla. */
   function payRoom(room: Room, method: PaymentMethod) {
     const pending = charges.filter((c) => c.roomId === room.id && c.status === "pendiente");
+    const paid = pending.reduce((s, c) => s + c.amount, 0);
+    const tipAmount = tip.amount;
     // La propina (si la hay) se registra una sola vez, junto al primer ticket.
     pending.forEach((c, i) =>
       payCharge(c.id, method, userLabel, actor, i === 0 && tip.amount > 0 ? tip : undefined),
     );
+    // Sale el boucher de cobro para el huésped (con IVA, ticket y datos del recinto).
+    const printed = printRoomComprobante(room, paid, method, tipAmount);
     setCourtesyMsg(
-      `Cobro registrado (${PAY_METHODS.find((m) => m.value === method)?.label.toLowerCase()})${tip.amount > 0 ? ` + propina ${formatCLP(tip.amount)}` : ""}. La habitación sigue ocupada.`,
+      `Cobro registrado (${PAY_METHODS.find((m) => m.value === method)?.label.toLowerCase()})${tipAmount > 0 ? ` + propina ${formatCLP(tipAmount)}` : ""}. La habitación sigue ocupada.${printed ? "" : ` ${POPUP_BLOCKED}`}`,
     );
     setTip({ amount: 0, method: "cash" });
     setView("main");
@@ -243,6 +292,31 @@ export function RoomBoard() {
         />
       </div>
 
+      {/* Zona de alertas: lo que exige acción inmediata, sin entrar a la pieza */}
+      {alerts.length > 0 && (
+        <div className="mb-6 border border-busy/40 bg-busy/5">
+          <div className="border-b border-busy/30 px-4 py-2.5">
+            <span className="kicker text-busy">
+              Requieren atención · {alerts.length}
+            </span>
+          </div>
+          <ul className="flex flex-wrap gap-2 p-3">
+            {alerts.map(({ room, reasons }) => (
+              <li key={room.id}>
+                <button
+                  type="button"
+                  onClick={() => open(room.id)}
+                  className="flex items-center gap-2 border border-busy/40 bg-bg/40 px-3 py-2 text-left transition-colors hover:border-busy"
+                >
+                  <span className="tnum font-display text-lg text-cream">{room.number}</span>
+                  <span className="text-xs leading-tight text-busy">{reasons.join(" · ")}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Leyenda de estados */}
       <div className="mb-6 flex flex-wrap gap-x-6 gap-y-2">
         {ROOM_STATUS_ORDER.map((status) => (
@@ -251,6 +325,10 @@ export function RoomBoard() {
             {ROOM_STATUS[status].label}
           </span>
         ))}
+        <span className="flex items-center gap-2 text-xs text-muted">
+          <span className="size-2 rounded-full bg-busy" aria-hidden />
+          Alerta (sobre tiempo · por cobrar · limpieza lenta)
+        </span>
       </div>
 
       {filtered.length === 0 ? (
@@ -264,7 +342,8 @@ export function RoomBoard() {
               key={room.id}
               room={room}
               now={now}
-              pendingCharge={pendingByRoom.has(room.id)}
+              pendingAmount={pendingByRoom.get(room.id) ?? 0}
+              cleaningSlowAfterMin={cleaningSlowAfterMin}
               onSelect={(r) => open(r.id)}
             />
           ))}
@@ -440,22 +519,18 @@ export function RoomBoard() {
                       Cambiar de pieza
                     </Button>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="kicker text-dim">Ampliar</span>
-                    <button
-                      type="button"
-                      onClick={() => extendStay(current.id, 1, actor)}
-                      className="border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:border-gold/70 hover:text-gold"
-                    >
-                      +1 hora
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => extendStay(current.id, 3, actor)}
-                      className="border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:border-gold/70 hover:text-gold"
-                    >
-                      +3 horas
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="kicker text-dim">Ampliar estadía</span>
+                    {[1, 3, 6, 12].map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() => extendStay(current.id, h, actor)}
+                        className="border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:border-gold/70 hover:text-gold"
+                      >
+                        +{h} {h === 1 ? "hora" : "horas"}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -469,27 +544,43 @@ export function RoomBoard() {
                 </Button>
               )}
 
-              {/* Cambio de estado manual */}
+              {/* Cambio de estado manual. Con cobro pendiente, una pieza ocupada
+                  no puede pasar a otro estado: primero se cobra (evita liberar
+                  sin cobro). */}
               {!readOnly && (
                 <div>
                   <p className="kicker text-dim">Cambiar estado</p>
                   <div className="mt-3 grid grid-cols-2 gap-2">
-                    {ROOM_STATUS_ORDER.map((status) => (
-                      <button
-                        key={status}
-                        type="button"
-                        onClick={() => setRoomStatus(current.id, status, actor)}
-                        className={cn(
-                          "border px-3 py-2.5 text-sm transition-colors",
-                          status === current.status
-                            ? "border-gold/70 text-gold"
-                            : "border-line text-muted hover:border-line-strong hover:text-cream",
-                        )}
-                      >
-                        {ROOM_STATUS[status].label}
-                      </button>
-                    ))}
+                    {ROOM_STATUS_ORDER.map((status) => {
+                      const blocked =
+                        current.status === "occupied" &&
+                        currentPendingSum > 0 &&
+                        status !== "occupied";
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          disabled={blocked}
+                          onClick={() => setRoomStatus(current.id, status, actor)}
+                          className={cn(
+                            "border px-3 py-2.5 text-sm transition-colors",
+                            status === current.status
+                              ? "border-gold/70 text-gold"
+                              : "border-line text-muted hover:border-line-strong hover:text-cream",
+                            blocked && "pointer-events-none opacity-30",
+                          )}
+                        >
+                          {ROOM_STATUS[status].label}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {current.status === "occupied" && currentPendingSum > 0 && (
+                    <p className="mt-2 text-xs leading-relaxed text-busy">
+                      Hay {formatCLP(currentPendingSum)} por cobrar: cobra antes de cambiar el
+                      estado o liberar la pieza.
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -507,17 +598,26 @@ export function RoomBoard() {
                     <div key={group.label}>
                       <p className="kicker text-dim">{group.label}</p>
                       <div className="mt-2 grid grid-cols-2 gap-1.5">
-                        {group.items.map((item) => (
-                          <button
-                            key={item.productId}
-                            type="button"
-                            onClick={() => quickCourtesy(current, item)}
-                            className="border border-line px-2.5 py-2 text-left text-xs text-muted transition-colors hover:border-gold/70 hover:text-gold"
-                          >
-                            {item.label}
-                            {item.quantity > 1 ? ` ×${item.quantity}` : ""}
-                          </button>
-                        ))}
+                        {group.items.map((item) => {
+                          const product = products.find((p) => p.id === item.productId);
+                          return (
+                            <button
+                              key={item.productId}
+                              type="button"
+                              onClick={() => quickCourtesy(current, item)}
+                              className="flex items-center gap-2 border border-line px-2 py-2 text-left text-xs text-muted transition-colors hover:border-gold/70 hover:text-gold"
+                            >
+                              <ProductThumb
+                                product={product ?? { name: item.label, image: null, category: "carta" }}
+                                size="sm"
+                              />
+                              <span className="min-w-0 flex-1 leading-tight">
+                                {item.label}
+                                {item.quantity > 1 ? ` ×${item.quantity}` : ""}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
@@ -591,26 +691,9 @@ export function RoomBoard() {
                   El escáner lee el código de la cédula y completa nombre y RUT en un paso. No
                   se almacenan imágenes del documento.
                 </p>
-                {blMatch && (
-                  <div className="mt-3 border border-busy/50 bg-busy/10 px-4 py-3" role="alert">
-                    <p className="text-sm font-medium text-busy">Cliente en lista negra</p>
-                    <p className="mt-1 text-xs leading-relaxed text-muted">
-                      {blMatch.name} · {blMatch.reason} Confirma con jefatura antes de
-                      continuar con el ingreso.
-                    </p>
-                  </div>
-                )}
-                {guestMatch && (
-                  <div className="mt-3 border border-gold/50 bg-gold/10 px-4 py-3">
-                    <p className="text-sm font-medium text-gold">
-                      Cliente {guestMatch.tags.includes("vip") ? "VIP" : "frecuente"}
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-muted">
-                      {guestMatch.name} · {guestMatch.visits} visitas registradas.
-                      {guestMatch.notes ? ` ${guestMatch.notes}` : ""}
-                    </p>
-                  </div>
-                )}
+                {/* Reconocimiento automático del cliente por RUT (lista negra,
+                    frecuente/VIP o cualquier antecedente del historial). */}
+                <GuestRecognition rut={guestRut} blacklist={blacklist} className="mt-3" />
                 <p className="mt-2 text-xs leading-relaxed text-dim">
                   Al confirmar se descuenta solo el paquete de ingreso de la categoría (
                   {openingPackLabel(openingPackFor(current.categoryId))}) y se genera el ticket
@@ -698,7 +781,7 @@ export function RoomBoard() {
                     </span>
                   </div>
                   <div>
-                    <span className="kicker text-dim">Cobro</span>
+                    <span className="kicker text-dim">Cobro (obligatorio para liberar)</span>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       {PAY_METHODS.map((m) => (
                         <button
@@ -715,26 +798,13 @@ export function RoomBoard() {
                           {m.label}
                         </button>
                       ))}
-                      <button
-                        type="button"
-                        onClick={() => setPayMethod("none")}
-                        className={cn(
-                          "border px-3 py-2.5 text-sm transition-colors",
-                          payMethod === "none"
-                            ? "border-gold/70 text-gold"
-                            : "border-line text-muted hover:border-line-strong hover:text-cream",
-                        )}
-                      >
-                        Sin cobro
-                      </button>
                     </div>
                   </div>
                   <p className="text-xs leading-relaxed text-dim">
-                    {payMethod === "none"
-                      ? "La habitación quedará en limpieza sin registrar el saldo."
-                      : "El saldo entra al corte del turno y la habitación pasa a limpieza."}
+                    No se puede liberar con saldo pendiente: el cobro entra al corte del turno y la
+                    habitación pasa a limpieza.
                   </p>
-                  {payMethod !== "none" && <TipInput value={tip} onChange={setTip} />}
+                  <TipInput value={tip} onChange={setTip} />
                 </>
               ) : (
                 <div className="border-b border-line pb-4">
@@ -768,54 +838,111 @@ export function RoomBoard() {
                     close();
                   }}
                 >
-                  Liberar habitación
+                  {currentPendingSum > 0 ? "Cobrar y liberar" : "Liberar habitación"}
                 </Button>
               </div>
             </div>
           )}
 
           {/* ---- Cambio de pieza ---- */}
-          {view === "move" && (
-            <div className="space-y-5">
-              <p className="text-sm leading-relaxed text-muted">
-                Traslada la estancia en curso a otra habitación disponible. La actual queda en
-                limpieza.
-              </p>
-              <div>
-                <label className="kicker text-dim" htmlFor="move-target">
-                  Habitación destino
-                </label>
-                <Select
-                  id="move-target"
-                  value={moveTarget}
-                  onValueChange={setMoveTarget}
-                  placeholder="Elegir habitación…"
-                  options={rooms
-                    .filter((r) => r.status === "available" && r.id !== current.id)
-                    .map((r) => ({
-                      value: r.id,
-                      label: `Habitación ${r.number} · ${getCategory(r.categoryId).shortName}`,
-                    }))}
-                />
-              </div>
-              <div className="flex gap-3">
-                <Button variant="ghost" onClick={() => setView("main")}>
-                  Volver
-                </Button>
-                <Button
-                  className="flex-1"
-                  disabled={!moveTarget}
-                  onClick={() => {
-                    if (!moveTarget) return;
-                    moveRoom(current.id, moveTarget, actor);
-                    close();
-                  }}
-                >
-                  Trasladar
-                </Button>
-              </div>
-            </div>
-          )}
+          {view === "move" &&
+            (() => {
+              const stay = current.stay;
+              const available = rooms
+                .filter((r) => r.status === "available" && r.id !== current.id)
+                .sort(
+                  (a, b) =>
+                    getCategory(a.categoryId).name.localeCompare(getCategory(b.categoryId).name) ||
+                    a.number - b.number,
+                );
+              const target = available.find((r) => r.id === moveTarget) ?? null;
+              const newTotal =
+                stay && target
+                  ? priceFor(getCategory(target.categoryId), stay.dayType, stay.duration)
+                  : 0;
+              const diff = stay && target ? newTotal - stay.total : 0;
+              return (
+                <div className="space-y-5">
+                  <p className="text-sm leading-relaxed text-muted">
+                    Traslada la estancia a otra habitación disponible. La actual queda en limpieza
+                    y los cobros pendientes viajan a la pieza nueva.
+                  </p>
+
+                  {/* Pieza y tarifa actual */}
+                  <div className="flex items-baseline justify-between border-b border-line pb-3">
+                    <span className="kicker text-dim">Desde</span>
+                    <span className="text-sm text-cream">
+                      Hab. {current.number} · {getCategory(current.categoryId).shortName}
+                      {stay ? ` · ${formatCLP(stay.total)}` : ""}
+                    </span>
+                  </div>
+
+                  <div>
+                    <label className="kicker text-dim" htmlFor="move-target">
+                      Habitación destino (por categoría)
+                    </label>
+                    <Select
+                      id="move-target"
+                      value={moveTarget}
+                      onValueChange={setMoveTarget}
+                      placeholder="Elegir habitación…"
+                      options={available.map((r) => {
+                        const t =
+                          stay != null
+                            ? priceFor(getCategory(r.categoryId), stay.dayType, stay.duration)
+                            : 0;
+                        const d = stay ? t - stay.total : 0;
+                        return {
+                          value: r.id,
+                          label: `Hab. ${r.number} · ${getCategory(r.categoryId).shortName}${d > 0 ? ` · +${formatCLP(d)}` : d < 0 ? " · menor tarifa" : ""}`,
+                        };
+                      })}
+                    />
+                  </div>
+
+                  {target && stay && (
+                    <div className="border border-line bg-surface/40 px-4 py-3">
+                      <div className="flex items-baseline justify-between">
+                        <span className="kicker text-dim">A</span>
+                        <span className="text-sm text-cream">
+                          Hab. {target.number} · {getCategory(target.categoryId).shortName} ·{" "}
+                          {formatCLP(newTotal)}
+                        </span>
+                      </div>
+                      {diff > 0 ? (
+                        <p className="mt-2 text-xs leading-relaxed text-busy">
+                          Diferencia de tarifa: {formatCLP(diff)}. Se genera como cobro pendiente
+                          en la pieza nueva.
+                        </p>
+                      ) : (
+                        <p className="mt-2 text-xs leading-relaxed text-dim">
+                          {diff < 0
+                            ? "La pieza nueva es de menor tarifa: no se cobra diferencia."
+                            : "Misma tarifa: sin diferencia que cobrar."}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex gap-3">
+                    <Button variant="ghost" onClick={() => setView("main")}>
+                      Volver
+                    </Button>
+                    <Button
+                      className="flex-1"
+                      disabled={!moveTarget}
+                      onClick={() => {
+                        if (!moveTarget) return;
+                        moveRoom(current.id, moveTarget, actor);
+                        close();
+                      }}
+                    >
+                      Trasladar
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
         </Modal>
       )}
 

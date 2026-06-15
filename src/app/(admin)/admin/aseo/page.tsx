@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { cleaningChecklistFor } from "@/data/cleaning";
-import { SEED_GUESTS } from "@/data/guests";
-import { formatCLP, formatTime } from "@/lib/format";
+import { comprobanteHtml, printTicket } from "@/lib/printTicket";
+import { formatCLP, formatDateTime, formatTime } from "@/lib/format";
+import { guestLabel, lookupGuest } from "@/lib/guestLookup";
 import { exampleIdentity } from "@/lib/idScan";
 import { photoToDataUrl } from "@/lib/photo";
 import { getCategory } from "@/lib/pricing";
-import { normalizeRut } from "@/lib/rut";
 import { RoomQrScanModal } from "@/components/admin/RoomQrScanModal";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
@@ -28,11 +28,15 @@ const PAY_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "transfer", label: "Transferencia" },
 ];
 
-function elapsed(fromISO: string | undefined, now: number | null): string | null {
+function elapsedMinutes(fromISO: string | undefined, now: number | null): number | null {
   if (!fromISO || now == null) return null;
-  const ms = now - new Date(fromISO).getTime();
-  if (ms < 60000) return "recién";
-  const min = Math.round(ms / 60000);
+  return Math.max(0, Math.round((now - new Date(fromISO).getTime()) / 60000));
+}
+
+function elapsed(fromISO: string | undefined, now: number | null): string | null {
+  const min = elapsedMinutes(fromISO, now);
+  if (min == null) return null;
+  if (min < 1) return "recién";
   const h = Math.floor(min / 60);
   const m = min % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
@@ -113,6 +117,7 @@ function RoomTask({
   room,
   now,
   tab,
+  slowAfterMin,
   onStart,
   onFinish,
   onReport,
@@ -120,6 +125,8 @@ function RoomTask({
   room: Room;
   now: number | null;
   tab: Tab;
+  /** Minutos sobre los que una limpieza en proceso se considera demorada. */
+  slowAfterMin: number;
   onStart: () => void;
   onFinish: () => void;
   onReport: () => void;
@@ -127,22 +134,36 @@ function RoomTask({
   const category = getCategory(room.categoryId);
   const since =
     tab === "pendientes" ? elapsed(room.cleaningSince, now) : elapsed(room.cleaningStartedAt, now);
+  const procMin = tab === "proceso" ? elapsedMinutes(room.cleaningStartedAt, now) : null;
+  const slow = procMin != null && procMin > slowAfterMin;
 
   return (
-    <div className="border border-line bg-surface/40 p-5">
+    <div className={cn("border bg-surface/40 p-5", slow ? "border-busy/60" : "border-line")}>
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="font-display text-3xl text-cream">Habitación {room.number}</p>
           <p className="kicker mt-1 text-dim">{category.shortName}</p>
         </div>
-        <span className={cn("text-sm", tab === "pendientes" ? "text-clean" : "text-cream")}>
+        <span
+          className={cn(
+            "text-right text-sm",
+            slow ? "font-semibold text-busy" : tab === "pendientes" ? "text-clean" : "text-cream",
+          )}
+        >
           {tab === "pendientes"
             ? since
               ? `Esperando ${since}`
               : "Por limpiar"
-            : since
-              ? `En proceso ${since}`
-              : "En proceso"}
+            : slow
+              ? `Demorada · ${since}`
+              : since
+                ? `En proceso ${since}`
+                : "En proceso"}
+          {slow && (
+            <span className="mt-0.5 block text-xs font-normal text-dim">
+              promedio {slowAfterMin - 15} min
+            </span>
+          )}
         </span>
       </div>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -208,16 +229,47 @@ export default function AseoPage() {
   const pendientes = rooms.filter((r) => r.status === "cleaning" && !r.cleaningStartedAt);
   const proceso = rooms.filter((r) => r.status === "cleaning" && r.cleaningStartedAt);
   const visible = tab === "pendientes" ? pendientes : tab === "proceso" ? proceso : [];
+  // Umbral de limpieza demorada: promedio del historial + 15 min de tolerancia.
+  const cleaningSlowAfterMin = (() => {
+    const withMin = cleaningLog.filter((e) => e.minutes != null);
+    const avg =
+      withMin.length > 0
+        ? Math.round(withMin.reduce((s, e) => s + (e.minutes ?? 0), 0) / withMin.length)
+        : 30;
+    return avg + 15;
+  })();
   // Tickets de cobro pendientes: el bloque se cobra en la pieza al inicio.
   const cobros = charges.filter((c) => c.status === "pendiente");
 
   function confirmPay() {
     if (!paying) return;
-    payCharge(paying.id, payMethod, by, actor, payTip.amount > 0 ? payTip : undefined);
-    const room = rooms.find((r) => r.id === paying.roomId);
+    const charge = paying;
+    const tipAmount = payTip.amount;
+    payCharge(charge.id, payMethod, by, actor, payTip.amount > 0 ? payTip : undefined);
+    const room = rooms.find((r) => r.id === charge.roomId);
+    // Sale el boucher de cobro para el huésped (con IVA, ticket y datos del recinto).
+    if (room) {
+      const category = getCategory(room.categoryId);
+      printTicket(
+        comprobanteHtml({
+          folio: room.id.padStart(6, "0"),
+          room: `Habitación ${room.number}`,
+          at: formatDateTime(new Date()),
+          user: by ?? "Aseo",
+          guestId: room.stay?.guestRut,
+          concept: `${category.name} · ${charge.concept}`,
+          lines: [{ qty: 1, name: charge.concept, amount: charge.amount }],
+          total: charge.amount,
+          method: PAY_METHODS.find((m) => m.value === payMethod)?.label ?? payMethod,
+          tip: tipAmount > 0 ? tipAmount : undefined,
+          received: payMethod === "cash" ? charge.amount + tipAmount : undefined,
+        }),
+        "Comprobante de cobro",
+      );
+    }
     setQrMsg({
       tone: "ok",
-      text: `Cobro registrado: ${formatCLP(paying.amount)} en la habitación ${room?.number ?? paying.roomId} (${PAY_METHODS.find((m) => m.value === payMethod)?.label.toLowerCase()})${payTip.amount > 0 ? ` + propina ${formatCLP(payTip.amount)}` : ""}. Entró al corte del turno. Ahora escanea la cédula del huésped.`,
+      text: `Cobro registrado: ${formatCLP(charge.amount)} en la habitación ${room?.number ?? charge.roomId} (${PAY_METHODS.find((m) => m.value === payMethod)?.label.toLowerCase()})${tipAmount > 0 ? ` + propina ${formatCLP(tipAmount)}` : ""}. Salió el comprobante. Ahora escanea la cédula del huésped.`,
     });
     setPaying(null);
     setPayMethod("cash");
@@ -228,28 +280,29 @@ export default function AseoPage() {
   }
 
   /**
-   * El escaneo de la camarera registra al huésped y consulta de inmediato la
-   * lista negra y el historial (cliente bloqueado, restringido o frecuente).
+   * El escaneo de la camarera registra al huésped y lo reconoce al instante:
+   * lista negra, frecuente/VIP o cualquier antecedente del historial. El aviso
+   * no depende de que el personal recuerde al cliente.
    */
   function handleGuestScan(name: string, rut: string) {
     if (!scanningRoom) return;
     updateStayGuest(scanningRoom.id, name, rut, actor);
-    const blocked = blacklist.find((b) => b.rut && normalizeRut(b.rut) === normalizeRut(rut));
-    const known = SEED_GUESTS.find((g) => g.rut && normalizeRut(g.rut) === normalizeRut(rut));
+    const { blocked, guest } = lookupGuest(rut, blacklist);
+    const antecedente = guest?.notes ? ` Antecedente: ${guest.notes}` : "";
     setQrMsg(
       blocked
         ? {
             tone: "busy",
             text: `Alerta: ${blocked.name} está en la lista negra (${blocked.reason}). Avisa a recepción antes de continuar.`,
           }
-        : known && (known.tags.includes("vip") || known.tags.includes("frecuente"))
+        : guest
           ? {
               tone: "ok",
-              text: `Cliente ${known.tags.includes("vip") ? "VIP" : "frecuente"}: ${known.name} (${known.visits} visitas). Registrado en la habitación ${scanningRoom.number}; recepción ya lo ve en el tablero.`,
+              text: `${guestLabel(guest)}: ${guest.name} (${guest.visits} visita${guest.visits === 1 ? "" : "s"}).${antecedente} Registrado en la habitación ${scanningRoom.number}; recepción ya lo ve en el tablero.`,
             }
           : {
               tone: "ok",
-              text: `Huésped registrado en la habitación ${scanningRoom.number}: ${name || "sin nombre"} · ${rut}. Recepción ya lo ve en el tablero.`,
+              text: `Huésped registrado en la habitación ${scanningRoom.number}: ${name || "sin nombre"} · ${rut}. Sin antecedentes en el historial.`,
             },
     );
     setScanningRoom(null);
@@ -428,6 +481,7 @@ export default function AseoPage() {
               room={room}
               now={now}
               tab={tab}
+              slowAfterMin={cleaningSlowAfterMin}
               onStart={() => startCleaning(room.id, by)}
               onFinish={() => {
                 setChecked(new Set());

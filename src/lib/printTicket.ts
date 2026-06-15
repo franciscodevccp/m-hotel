@@ -1,4 +1,18 @@
 import { formatCLP } from "@/lib/format";
+import { SITE } from "@/lib/site";
+
+const WEB = "www.mmotel.cl";
+
+/**
+ * Desglose tributario de un total final en CLP, al modo del boucher del cliente:
+ * neto + IVA 19% + ISH 9% (ambos sobre el neto). Se calcula para que los tres
+ * sumen exactamente el total, sin decimales (CLP).
+ */
+export function taxBreakdown(total: number): { neto: number; iva: number; ish: number } {
+  const iva = Math.round((total * 0.19) / 1.28);
+  const ish = Math.round((total * 0.09) / 1.28);
+  return { neto: total - iva - ish, iva, ish };
+}
 
 // Impresión de comandas en impresora térmica de 80 mm (Epson TM-T20 o similar).
 // La maqueta imprime por el diálogo del sistema: el ticket se abre en una
@@ -172,19 +186,26 @@ export function guiaHtml(data: GuiaData): string {
 }
 
 export interface ComprobanteData {
-  folio: string; // referencia del pedido / cobro
-  room: string;
+  folio: string; // número de ticket / referencia del cobro
+  room: string; // "Habitación 9"
   at: string; // fecha/hora del cobro, ya formateada
-  user: string;
+  user: string; // cajero / quién cobró
+  guestId?: string; // RUT o placa del huésped (si se registró)
+  concept?: string; // detalle bajo el encabezado (p. ej. "Bloque 6 h · Normal")
   lines: TicketLine[];
   total: number;
   method: string; // medio de pago, legible
-  tip?: number; // propina registrada (informativa)
+  tip?: number; // propina registrada
+  received?: number; // monto recibido (efectivo) — habilita "vuelto"
+  banner?: string; // aviso destacado (p. ej. "PRUEBA DE IMPRESORA")
 }
 
 /**
- * Comprobante de cobro (recibo) — separado de la comanda de cocina. Es la
- * evidencia del pago: deja claro cuánto y cómo se cobró al entregar la bandeja.
+ * Comprobante de cobro (boucher) — el recibo que se entrega al huésped. Lleva
+ * los datos del recinto, el número de ticket, la habitación, el desglose
+ * tributario (neto, IVA 19%, ISH 9%), el total, la propina y el medio de pago.
+ * Mismo formato que el corte que ya usa el cliente, con letra grande para la
+ * impresora térmica.
  */
 export function comprobanteHtml(data: ComprobanteData): string {
   const lines = data.lines
@@ -197,51 +218,86 @@ export function comprobanteHtml(data: ComprobanteData): string {
     )
     .join("");
 
+  const { neto, iva, ish } = taxBreakdown(data.total);
+  const totalConPropina = data.total + (data.tip ?? 0);
+  const recibido = data.received ?? null;
+  const vuelto = recibido != null ? Math.max(0, recibido - totalConPropina) : null;
+
   return `
     <div class="center">
       <p class="brand">M MOTEL</p>
-      <p>Av. Palmira Romano Sur 196-A · Limache</p>
+      <p>${WEB}</p>
+      <p>${esc(SITE.address)} · ${esc(SITE.city)}</p>
+      <p>Fono ${esc(SITE.whatsappDisplay)}</p>
       <p class="big">COMPROBANTE DE COBRO</p>
-      <p class="banner">${esc(data.folio)}</p>
+      <p class="banner">${data.banner ? esc(data.banner) : `TICKET N° ${esc(data.folio)}`}</p>
     </div>
     <div class="sep"></div>
-    <div class="row"><span>${esc(data.room)}</span><span>${esc(data.at)}</span></div>
-    <p>Cobró: ${esc(data.user)}</p>
+    <p><b>${esc(data.room)}</b></p>
+    <p>Fecha: ${esc(data.at)}</p>
+    ${data.guestId ? `<p>ID / RUT: ${esc(data.guestId)}</p>` : ""}
+    <p>Cajero: ${esc(data.user)}</p>
+    ${data.concept ? `<p>${esc(data.concept)}</p>` : ""}
     <div class="sep"></div>
     ${lines}
     <div class="sep"></div>
-    <div class="row total"><span>TOTAL COBRADO</span><span>${formatCLP(data.total)}</span></div>
-    <div class="row"><span>Medio de pago</span><span>${esc(data.method)}</span></div>
-    ${data.tip ? `<div class="row"><span>Propina</span><span>${formatCLP(data.tip)}</span></div>` : ""}
+    <div class="row"><span>Subtotal neto</span><span>${formatCLP(neto)}</span></div>
+    <div class="row"><span>IVA 19%</span><span>${formatCLP(iva)}</span></div>
+    <div class="row"><span>ISH 9%</span><span>${formatCLP(ish)}</span></div>
     <div class="sep"></div>
-    <p class="center">Gracias por su preferencia.</p>
+    <div class="row total"><span>TOTAL A PAGAR</span><span>${formatCLP(data.total)}</span></div>
+    ${
+      data.tip
+        ? `<div class="row"><span>Propina</span><span>${formatCLP(data.tip)}</span></div>
+    <div class="row"><span>Total con propina</span><span>${formatCLP(totalConPropina)}</span></div>`
+        : ""
+    }
+    <div class="sep"></div>
+    <div class="row"><span>Medio de pago</span><span>${esc(data.method)}</span></div>
+    ${
+      recibido != null
+        ? `<div class="row"><span>Monto recibido</span><span>${formatCLP(recibido)}</span></div>
+    <div class="row"><span>Vuelto</span><span>${formatCLP(vuelto ?? 0)}</span></div>`
+        : ""
+    }
+    <div class="sep"></div>
+    <p class="center">Gracias por su preferencia</p>
+    <p class="center">${WEB}</p>
   `;
 }
 
+// Estilo único de TODA la impresión térmica (comanda, comprobante, guía y
+// vale). Ajustar acá el tamaño de letra cambia los cuatro documentos a la vez.
+// Pensado para 80 mm: letra grande y semioscura, porque el cabezal térmico
+// imprime trazos finos muy claros — pedido del cliente de "agrandar la letra".
 const TICKET_CSS = `
   @page { size: 80mm auto; margin: 0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #fff; }
   body {
-    width: 72mm;
+    width: 76mm;
     margin: 0 auto;
-    padding: 4mm;
+    padding: 3mm 2.5mm 6mm;
     color: #000;
-    font: 12px/1.45 "Courier New", ui-monospace, monospace;
+    font: 600 16px/1.5 "Courier New", ui-monospace, monospace;
+    -webkit-font-smoothing: none;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
-  p { margin: 0 0 2px; }
+  p { margin: 0 0 3px; }
+  b { font-weight: 800; }
   .center { text-align: center; }
-  .brand { font-size: 18px; font-weight: 700; letter-spacing: 2px; }
-  .big { margin-top: 6px; font-size: 14px; font-weight: 700; }
-  .banner { margin-top: 4px; padding: 2px 0; border: 1px solid #000; font-weight: 700; }
-  .sep { margin: 6px 0; border-top: 1px dashed #000; }
-  .sep-soft { margin: 4px 0; }
-  .row { display: flex; justify-content: space-between; gap: 8px; }
-  .row.cols { gap: 4px; font-size: 11px; }
-  .chk { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border: 1px solid #000; vertical-align: baseline; }
-  .row .name { min-width: 0; }
-  .row .amt { flex-shrink: 0; }
-  .total { font-size: 14px; font-weight: 700; }
+  .brand { font-size: 26px; font-weight: 800; letter-spacing: 2px; }
+  .big { margin-top: 8px; font-size: 18px; font-weight: 800; }
+  .banner { margin-top: 5px; padding: 3px 0; border: 2px solid #000; font-weight: 800; font-size: 15px; }
+  .sep { margin: 7px 0; border-top: 1.5px dashed #000; }
+  .sep-soft { margin: 5px 0; }
+  .row { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 1px; }
+  .row.cols { gap: 4px; font-size: 13px; }
+  .chk { display: inline-block; width: 12px; height: 12px; margin-right: 7px; border: 1.5px solid #000; vertical-align: baseline; }
+  .row .name { min-width: 0; font-weight: 700; }
+  .row .amt { flex-shrink: 0; font-weight: 700; }
+  .total { font-size: 18px; font-weight: 800; }
 `;
 
 /**

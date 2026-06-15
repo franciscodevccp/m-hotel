@@ -671,12 +671,13 @@ const MOVEMENT_LABELS: Record<MovementType, string> = {
 };
 
 /** Clasificación operacional del movimiento (para métricas y filtro). */
-type MovementKind = "ingreso" | "venta" | "cortesia" | "traspaso" | "ajuste";
+type MovementKind = "ingreso" | "venta" | "cortesia" | "interno" | "traspaso" | "ajuste";
 
 function movementKind(m: InventoryMovement): MovementKind {
   if (m.type === "ingreso") return "ingreso";
   if (m.type === "venta_presencial" || m.type === "venta_online") return "venta";
   if (m.type === "traspaso") return "traspaso";
+  if (m.refId === "consumo-interno") return "interno";
   if (m.refId?.startsWith("cortesia") || m.refId?.startsWith("aseo")) return "cortesia";
   return "ajuste";
 }
@@ -686,6 +687,7 @@ const KIND_FILTERS: { value: string; label: string }[] = [
   { value: "ingreso", label: "Ingresos de stock" },
   { value: "venta", label: "Ventas" },
   { value: "cortesia", label: "Cortesías y aseo" },
+  { value: "interno", label: "Consumo interno" },
   { value: "traspaso", label: "Traspasos entre bodegas" },
   { value: "ajuste", label: "Ajustes y regularización" },
 ];
@@ -744,6 +746,7 @@ function MovementsModal({
       ingreso: { units: 0, value: 0 },
       venta: { units: 0, value: 0 },
       cortesia: { units: 0, value: 0 },
+      interno: { units: 0, value: 0 },
       traspaso: { units: 0, value: 0 },
       ajuste: { units: 0, value: 0 },
     };

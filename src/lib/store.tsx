@@ -23,7 +23,7 @@ import { SEED_DISCOUNTS, SEED_PROMOTIONS } from "@/data/pricingRules";
 import { PRODUCT_CATEGORIES, SEED_MOVEMENTS, SEED_PRODUCTS } from "@/data/products";
 import { PROVIDERS, SEED_PURCHASES } from "@/data/purchases";
 import { SEED_RESERVATIONS } from "@/data/reservations";
-import { SEED_ROOM_SERVICE } from "@/data/roomService";
+import { SEED_ROOM_SERVICE, seedRoomServiceTimes } from "@/data/roomService";
 import { SEED_SHOP_ORDERS } from "@/data/shopOrders";
 import { SEED_STOCK_COUNTS } from "@/data/stockCounts";
 import { nextGuideFolio, SEED_TRANSFERS } from "@/data/transfers";
@@ -91,10 +91,9 @@ import type {
   Warehouse,
 } from "@/types";
 
-// v20: propinas trazables en cada cobro, cobro de room service separado de la
-// entrega (con comprobante y alerta de entregado sin cobrar) y motivo
-// obligatorio en acciones sensibles (anulaciones, ajustes, cancelaciones).
-const STORAGE_KEY = "m-motel-state-v20";
+// v21: cambio de pieza con diferencia de tarifa, bloqueo de liberación con
+// cobro pendiente, recepción de pedidos en cocina (tiempos) y consumo interno.
+const STORAGE_KEY = "m-motel-state-v21";
 
 /** Suma a ambas líneas del corte: lo registrado por el sistema es lo que debería
  * haber (deber) y, con el turno abierto, se asume que también está (real). La
@@ -322,6 +321,8 @@ interface AppStore extends AppState {
   addLinenIncident: (incident: LinenIncident) => void;
   /** Crea un pedido de room service (queda en preparación). */
   addRoomServiceOrder: (order: RoomServiceOrder) => void;
+  /** Cocina toma el pedido para prepararlo: marca el inicio (medición de tiempos). */
+  receiveRoomServiceOrder: (id: string, user?: string, actor?: Actor) => void;
   /** Cobra un pedido: registra el pago, lo marca pagado y entra al corte (con propina opcional). */
   chargeRoomServiceOrder: (
     id: string,
@@ -394,6 +395,12 @@ interface AppStore extends AppState {
     user?: string,
     actor?: Actor,
     tip?: TipInput,
+  ) => void;
+  /** Consumo interno (jefatura/trabajadores): baja inventario sin entrar a caja. */
+  registerInternalConsumption: (
+    items: { productId: string; quantity: number }[],
+    responsable: string,
+    actor?: Actor,
   ) => void;
   /** Ajuste manual de stock (+/-): deja un movimiento de ingreso o ajuste, con motivo. */
   adjustStock: (productId: string, delta: number, user?: string, actor?: Actor, reason?: string) => void;
@@ -610,6 +617,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         setState((prev) => ({
           ...prev,
           rooms: seedRoomTimes(prev.rooms),
+          roomService: seedRoomServiceTimes(prev.roomService),
           laundry: seedLaundryTimes(prev.laundry),
         }));
       }
@@ -661,14 +669,23 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setRoomStatus = useCallback((roomId: string, status: RoomStatus, actor?: Actor) => {
-    setState((prev) => ({
+    setState((prev) => {
+      // Bloqueo por cobro pendiente: una pieza ocupada con saldo por cobrar no
+      // puede pasar a disponible/limpieza/mantención (riesgo de liberar sin
+      // cobrar). Sí puede mantenerse ocupada. El cobro se hace primero.
+      const room = prev.rooms.find((r) => r.id === roomId);
+      const hasPending =
+        room?.status === "occupied" &&
+        prev.charges.some((c) => c.roomId === roomId && c.status === "pendiente");
+      if (hasPending && status !== "occupied") return prev;
+      return {
       ...prev,
       audit: [
         auditEntry(
           "estado",
           "Cambió el estado de una habitación",
           "Habitaciones",
-          `Habitación ${prev.rooms.find((r) => r.id === roomId)?.number ?? roomId} → ${ROOM_STATUS_LABEL[status]}`,
+          `Habitación ${room?.number ?? roomId} → ${ROOM_STATUS_LABEL[status]}`,
           actor,
         ),
         ...prev.audit,
@@ -692,7 +709,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             }
           : room,
       ),
-    }));
+    };
+    });
   }, []);
 
   const assignCleaning = useCallback((roomId: string, staff: string) => {
@@ -973,6 +991,32 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   const addRoomServiceOrder = useCallback((order: RoomServiceOrder) => {
     setState((prev) => ({ ...prev, roomService: [order, ...prev.roomService] }));
+  }, []);
+
+  /** Cocina toma el pedido para prepararlo: marca el inicio de la preparación
+   * (medición de tiempos: solicitado → recibido → entregado). */
+  const receiveRoomServiceOrder = useCallback((id: string, user?: string, actor?: Actor) => {
+    setState((prev) => {
+      const order = prev.roomService.find((o) => o.id === id);
+      if (!order || order.status !== "preparando" || order.receivedAt) return prev;
+      const room = prev.rooms.find((r) => r.id === order.roomId);
+      return {
+        ...prev,
+        roomService: prev.roomService.map((o) =>
+          o.id === id ? { ...o, receivedAt: new Date().toISOString() } : o,
+        ),
+        audit: [
+          auditEntry(
+            "estado",
+            "Tomó un pedido en cocina",
+            "Room service",
+            `Habitación ${room?.number ?? order.roomId}`,
+            actor ?? (user ? { name: user, role: "recepcion" } : undefined),
+          ),
+          ...prev.audit,
+        ],
+      };
+    });
   }, []);
 
   /**
@@ -1555,11 +1599,51 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setState((prev) => {
       const from = prev.rooms.find((r) => r.id === fromId);
       const to = prev.rooms.find((r) => r.id === toId);
-      if (!from || !to || to.status !== "available") return prev;
+      // Solo se traslada una estancia en curso a una pieza disponible.
+      if (!from || !to || from.status !== "occupied" || to.status !== "available") return prev;
+      const now = new Date().toISOString();
+
+      // Diferencia de tarifa: si la categoría destino es más cara para el mismo
+      // bloque/día, se cobra el diferencial (no se pierde el cobro del cambio).
+      const fromCat = prev.categories.find((c) => c.id === from.categoryId);
+      const toCat = prev.categories.find((c) => c.id === to.categoryId);
+      const stay = from.stay;
+      const newTotal =
+        stay && toCat ? priceFor(toCat, stay.dayType, stay.duration) : (stay?.total ?? 0);
+      const diff = stay ? newTotal - stay.total : 0;
+      const diffCharge: RoomCharge | null =
+        stay && diff > 0
+          ? {
+              id: makeId("ch"),
+              roomId: toId,
+              concept: `Diferencia de tarifa (${fromCat?.shortName ?? "—"} → ${toCat?.shortName ?? "—"})`,
+              amount: diff,
+              courtesies: [],
+              status: "pendiente",
+              createdAt: now,
+            }
+          : null;
+
+      // Los cobros pendientes de la pieza vieja viajan con la estancia: cambiar
+      // de pieza nunca borra un cobro pendiente.
+      const charges = [
+        ...(diffCharge ? [diffCharge] : []),
+        ...prev.charges.map((c) =>
+          c.roomId === fromId && c.status === "pendiente" ? { ...c, roomId: toId } : c,
+        ),
+      ];
+
       return {
         ...prev,
+        charges,
         audit: [
-          auditEntry("estado", "Cambió de pieza una estancia", "Habitaciones", `${from.number} → ${to.number}`, actor),
+          auditEntry(
+            "estado",
+            "Cambió de pieza una estancia",
+            "Habitaciones",
+            `Hab. ${from.number} → Hab. ${to.number}${diff > 0 ? ` · diferencia de tarifa ${formatCLP(diff)}` : ""}`,
+            actor,
+          ),
           ...prev.audit,
         ],
         rooms: prev.rooms.map((r) => {
@@ -1570,14 +1654,16 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               occupiedUntil: undefined,
               stay: undefined,
               courtesies: undefined,
-              cleaningSince: new Date().toISOString(),
+              cleaningSince: now,
             };
           if (r.id === toId)
             return {
               ...r,
               status: "occupied",
               occupiedUntil: from.occupiedUntil,
-              stay: from.stay,
+              // La estancia adopta el total de la categoría nueva (el diferencial
+              // queda como cobro pendiente en la pieza nueva).
+              stay: stay ? { ...stay, total: newTotal } : undefined,
               // Las cortesías cargadas viajan con la estancia a la pieza nueva.
               courtesies: from.courtesies,
             };
@@ -1750,6 +1836,56 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               channel === "online" ? "Registró una venta online" : "Registró una venta",
               "Caja",
               `${quantity}× ${product.name} · ${formatCLP(saleAmount)}`,
+              actor,
+            ),
+            ...prev.audit,
+          ],
+        };
+      });
+    },
+    [],
+  );
+
+  /**
+   * Consumo interno: jefatura o trabajadores consumen productos del motel.
+   * Baja inventario y deja rastro, pero NO entra a caja como venta (no es un
+   * ingreso). Queda con el responsable para la trazabilidad.
+   */
+  const registerInternalConsumption = useCallback(
+    (items: { productId: string; quantity: number }[], responsable: string, actor?: Actor) => {
+      setState((prev) => {
+        const clean = items.filter((it) => it.quantity > 0);
+        if (clean.length === 0) return prev;
+        const now = new Date().toISOString();
+        const qtyById = new Map(clean.map((it) => [it.productId, it.quantity]));
+        const movements: InventoryMovement[] = clean.map((it, i) => ({
+          id: `${makeId("m")}-ci${i}`,
+          productId: it.productId,
+          type: "ajuste",
+          quantity: -it.quantity,
+          at: now,
+          refId: "consumo-interno",
+          user: `Consumo interno · ${responsable}`,
+        }));
+        const detail = clean
+          .map(
+            (it) =>
+              `${it.quantity}× ${prev.products.find((p) => p.id === it.productId)?.name ?? it.productId}`,
+          )
+          .join(" · ");
+        return {
+          ...prev,
+          products: prev.products.map((p) => {
+            const qty = qtyById.get(p.id);
+            return qty ? { ...p, stock: Math.max(0, p.stock - qty) } : p;
+          }),
+          movements: [...movements, ...prev.movements],
+          audit: [
+            auditEntry(
+              "crear",
+              "Registró consumo interno",
+              "Inventario",
+              `${responsable} · ${detail}`,
               actor,
             ),
             ...prev.audit,
@@ -2508,6 +2644,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setState({
       ...fresh,
       rooms: seedRoomTimes(fresh.rooms),
+      roomService: seedRoomServiceTimes(fresh.roomService),
       laundry: seedLaundryTimes(fresh.laundry),
     });
   }, []);
@@ -2530,6 +2667,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     takeLaundryLoad,
     addLinenIncident,
     addRoomServiceOrder,
+    receiveRoomServiceOrder,
     chargeRoomServiceOrder,
     deliverRoomServiceOrder,
     cancelRoomServiceOrder,
@@ -2546,6 +2684,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     addTransaction,
     addExpense,
     sellProduct,
+    registerInternalConsumption,
     adjustStock,
     addProduct,
     updateProduct,

@@ -90,5 +90,6 @@ export const SEED_GUESTS: Guest[] = [
     lastVisit: "2026-05-28T21:50:00",
     totalSpent: 50000,
     tags: [],
+    notes: "Dejó una prenda olvidada en su última visita; guardada en recepción.",
   },
 ];

@@ -56,6 +56,7 @@ export const COURTESY_MENU: CourtesyGroup[] = [
       item("Cerveza Corona 330 cc", "Corona"),
       item("Cerveza Budweiser 330 cc", "Budweiser"),
       item("Cerveza Royal Guard 355 cc", "Royal Guard"),
+      item("Cerveza Cusqueña Golden Lager 330 cc", "Cusqueña"),
       item("Cerveza Sol 330 cc", "Sol"),
       item("Cerveza Coors 355 cc", "Coors"),
     ],

@@ -51,7 +51,15 @@ function Row({ label, value, accent }: { label: string; value: string; accent?: 
   );
 }
 
-type ModalKind = "payment" | "sale" | "expense" | "print" | "cuadratura" | "close" | null;
+type ModalKind =
+  | "payment"
+  | "sale"
+  | "expense"
+  | "interno"
+  | "print"
+  | "cuadratura"
+  | "close"
+  | null;
 
 export default function CajaPage() {
   const {
@@ -64,6 +72,7 @@ export default function CajaPage() {
     addTransaction,
     addExpense,
     sellProduct,
+    registerInternalConsumption,
     logCuadratura,
     closeShift,
   } = useAppStore();
@@ -115,6 +124,29 @@ export default function CajaPage() {
   const saleValid = Boolean(saleProduct) && saleQty > 0 && saleQty <= saleMax;
 
   const [saleTip, setSaleTip] = useState<TipValue>({ amount: 0, method: "cash" });
+
+  // --- Consumo interno (jefatura/trabajadores: baja inventario, no entra a caja) ---
+  const consumable = products.filter(
+    (p) => p.active && (p.category === "carta" || p.channels.includes("room_service") || p.channels.includes("presencial")),
+  );
+  const [consumoProductId, setConsumoProductId] = useState(consumable[0]?.id ?? "");
+  const [consumoQty, setConsumoQty] = useState(1);
+  const [responsable, setResponsable] = useState("");
+  const consumoProduct = products.find((p) => p.id === consumoProductId);
+  const consumoValid = Boolean(consumoProduct) && consumoQty > 0 && responsable.trim().length > 1;
+
+  function registerConsumo(e: React.FormEvent) {
+    e.preventDefault();
+    if (!consumoProduct || !consumoValid) return;
+    registerInternalConsumption(
+      [{ productId: consumoProduct.id, quantity: consumoQty }],
+      responsable.trim(),
+      actor,
+    );
+    setConsumoQty(1);
+    setResponsable("");
+    setModal(null);
+  }
 
   function registerSale(e: React.FormEvent) {
     e.preventDefault();
@@ -250,6 +282,9 @@ export default function CajaPage() {
               </Button>
               <Button variant="secondary" className="w-full" onClick={() => setModal("expense")}>
                 Registrar gasto
+              </Button>
+              <Button variant="secondary" className="w-full" onClick={() => setModal("interno")}>
+                Consumo interno
               </Button>
               <Button variant="secondary" className="w-full" onClick={() => setModal("print")}>
                 Imprimir corte
@@ -446,6 +481,75 @@ export default function CajaPage() {
 
             <Button type="submit" className="w-full" disabled={!expenseValid}>
               Guardar gasto
+            </Button>
+          </form>
+        </Modal>
+      )}
+
+      {/* Consumo interno: jefatura/trabajadores. Baja inventario, NO entra a caja. */}
+      {modal === "interno" && (
+        <Modal
+          title="Consumo interno"
+          subtitle="Jefatura / trabajadores"
+          onClose={() => setModal(null)}
+        >
+          <form onSubmit={registerConsumo} className="space-y-5">
+            <div>
+              <label className="kicker text-dim" htmlFor="consumo-product">
+                Producto
+              </label>
+              <Select
+                id="consumo-product"
+                value={consumoProductId}
+                onValueChange={setConsumoProductId}
+                options={consumable.map((p) => ({
+                  value: p.id,
+                  label: `${p.name}${p.stock <= 0 ? " (sin saldo)" : ` · ${p.stock} en stock`}`,
+                }))}
+              />
+            </div>
+
+            <div>
+              <span className="kicker text-dim">Cantidad</span>
+              <div className="mt-2 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setConsumoQty((q) => Math.max(1, q - 1))}
+                  className="size-11 border border-line text-lg text-cream transition-colors hover:border-gold/70"
+                >
+                  −
+                </button>
+                <span className="tnum w-12 text-center text-lg text-cream">{consumoQty}</span>
+                <button
+                  type="button"
+                  onClick={() => setConsumoQty((q) => q + 1)}
+                  className="size-11 border border-line text-lg text-cream transition-colors hover:border-gold/70"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="kicker text-dim" htmlFor="consumo-resp">
+                Responsable
+              </label>
+              <input
+                id="consumo-resp"
+                value={responsable}
+                onChange={(e) => setResponsable(e.target.value)}
+                placeholder="Quién consume (jefatura / nombre del trabajador)"
+                className={fieldClass}
+              />
+            </div>
+
+            <p className="text-xs leading-relaxed text-dim">
+              Descuenta del inventario y queda en auditoría con el responsable. No es una venta:
+              no entra a la caja ni al corte del turno.
+            </p>
+
+            <Button type="submit" className="w-full" disabled={!consumoValid}>
+              Registrar consumo interno
             </Button>
           </form>
         </Modal>
