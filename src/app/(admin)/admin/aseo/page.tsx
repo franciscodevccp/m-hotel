@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { IdScanModal } from "@/components/admin/IdScanModal";
+import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
@@ -184,6 +185,7 @@ export default function AseoPage() {
   // Cobro en pieza: ticket seleccionado y método de pago elegido.
   const [paying, setPaying] = useState<RoomCharge | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>("cash");
+  const [payTip, setPayTip] = useState<TipValue>({ amount: 0, method: "cash" });
   // Registro del huésped desde la pieza (escaneo de cédula de la camarera).
   const [scanningRoom, setScanningRoom] = useState<Room | null>(null);
   // Checklist obligatorio antes de marcar la pieza lista (+ observación con foto).
@@ -211,14 +213,15 @@ export default function AseoPage() {
 
   function confirmPay() {
     if (!paying) return;
-    payCharge(paying.id, payMethod, by, actor);
+    payCharge(paying.id, payMethod, by, actor, payTip.amount > 0 ? payTip : undefined);
     const room = rooms.find((r) => r.id === paying.roomId);
     setQrMsg({
       tone: "ok",
-      text: `Cobro registrado: ${formatCLP(paying.amount)} en la habitación ${room?.number ?? paying.roomId} (${PAY_METHODS.find((m) => m.value === payMethod)?.label.toLowerCase()}). Entró al corte del turno. Ahora escanea la cédula del huésped.`,
+      text: `Cobro registrado: ${formatCLP(paying.amount)} en la habitación ${room?.number ?? paying.roomId} (${PAY_METHODS.find((m) => m.value === payMethod)?.label.toLowerCase()})${payTip.amount > 0 ? ` + propina ${formatCLP(payTip.amount)}` : ""}. Entró al corte del turno. Ahora escanea la cédula del huésped.`,
     });
     setPaying(null);
     setPayMethod("cash");
+    setPayTip({ amount: 0, method: "cash" });
     // Flujo del cliente: cobro → escaneo de carnet → sincronización con
     // recepción. El escáner se abre solo como paso siguiente.
     if (room) setScanningRoom(room);
@@ -605,6 +608,7 @@ export default function AseoPage() {
                 ))}
               </div>
             </div>
+            <TipInput value={payTip} onChange={setPayTip} />
             <p className="text-xs leading-relaxed text-dim">
               El pago queda asociado a la habitación, a tu usuario y al turno en curso.
             </p>

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { ReasonModal } from "@/components/ui/ReasonModal";
 import { Select } from "@/components/ui/Select";
 import { formatDateTime } from "@/lib/format";
 import { makeId } from "@/lib/id";
@@ -28,6 +29,7 @@ export default function AnomaliasPage() {
   const { user } = useSession();
   const actor = user ? { name: user.name, role: user.role } : undefined;
   const [open, setOpen] = useState(false);
+  const [resolving, setResolving] = useState<Anomaly | null>(null);
 
   const [roomId, setRoomId] = useState("");
   const [type, setType] = useState<AnomalyType>("dano");
@@ -123,7 +125,7 @@ export default function AnomaliasPage() {
                   {a.status === "abierta" && (
                     <button
                       type="button"
-                      onClick={() => resolveAnomaly(a.id, actor)}
+                      onClick={() => setResolving(a)}
                       className="shrink-0 border border-line px-3 py-2 text-xs uppercase tracking-[0.14em] text-muted transition-colors hover:border-gold/70 hover:text-gold"
                     >
                       Resolver
@@ -213,6 +215,23 @@ export default function AnomaliasPage() {
             </Button>
           </form>
         </Modal>
+      )}
+
+      {resolving && (
+        <ReasonModal
+          title="Resolver anomalía"
+          subtitle={resolving.description.length > 50 ? `${resolving.description.slice(0, 47)}…` : resolving.description}
+          description="Indica cómo se resolvió. Queda en el historial para seguimiento."
+          placeholder="Ej: cliente conforme, se repuso el artículo, parte a mantención"
+          presets={["Cliente conforme", "Repuesto / repuesta", "Derivado a mantención"]}
+          confirmLabel="Marcar resuelta"
+          destructive={false}
+          onClose={() => setResolving(null)}
+          onConfirm={(reason) => {
+            resolveAnomaly(resolving.id, actor, reason);
+            setResolving(null);
+          }}
+        />
       )}
     </div>
   );

@@ -171,6 +171,53 @@ export function guiaHtml(data: GuiaData): string {
   `;
 }
 
+export interface ComprobanteData {
+  folio: string; // referencia del pedido / cobro
+  room: string;
+  at: string; // fecha/hora del cobro, ya formateada
+  user: string;
+  lines: TicketLine[];
+  total: number;
+  method: string; // medio de pago, legible
+  tip?: number; // propina registrada (informativa)
+}
+
+/**
+ * Comprobante de cobro (recibo) — separado de la comanda de cocina. Es la
+ * evidencia del pago: deja claro cuánto y cómo se cobró al entregar la bandeja.
+ */
+export function comprobanteHtml(data: ComprobanteData): string {
+  const lines = data.lines
+    .map(
+      (l) => `
+      <div class="row">
+        <span class="name">${l.qty}&times; ${esc(l.name)}</span>
+        <span class="amt">${l.amount == null ? esc(l.tag ?? "Cortesía") : formatCLP(l.amount)}</span>
+      </div>`,
+    )
+    .join("");
+
+  return `
+    <div class="center">
+      <p class="brand">M MOTEL</p>
+      <p>Av. Palmira Romano Sur 196-A · Limache</p>
+      <p class="big">COMPROBANTE DE COBRO</p>
+      <p class="banner">${esc(data.folio)}</p>
+    </div>
+    <div class="sep"></div>
+    <div class="row"><span>${esc(data.room)}</span><span>${esc(data.at)}</span></div>
+    <p>Cobró: ${esc(data.user)}</p>
+    <div class="sep"></div>
+    ${lines}
+    <div class="sep"></div>
+    <div class="row total"><span>TOTAL COBRADO</span><span>${formatCLP(data.total)}</span></div>
+    <div class="row"><span>Medio de pago</span><span>${esc(data.method)}</span></div>
+    ${data.tip ? `<div class="row"><span>Propina</span><span>${formatCLP(data.tip)}</span></div>` : ""}
+    <div class="sep"></div>
+    <p class="center">Gracias por su preferencia.</p>
+  `;
+}
+
 const TICKET_CSS = `
   @page { size: 80mm auto; margin: 0; }
   * { box-sizing: border-box; }

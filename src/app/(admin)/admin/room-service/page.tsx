@@ -1,22 +1,40 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { ImagePlaceholder } from "@/components/ui/ImagePlaceholder";
+import { Modal } from "@/components/ui/Modal";
+import { ReasonModal } from "@/components/ui/ReasonModal";
 import { Select } from "@/components/ui/Select";
 import { formatCLP, formatDateTime, formatTime } from "@/lib/format";
 import { makeId } from "@/lib/id";
-import { comandaHtml, printTicket, type TicketLine } from "@/lib/printTicket";
+import { comandaHtml, comprobanteHtml, printTicket, type TicketLine } from "@/lib/printTicket";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type {
+  PaymentMethod,
   Product,
   Room,
   RoomServiceItem,
   RoomServiceOrder,
   RoomServiceStatus,
 } from "@/types";
+
+const PAY_METHODS: { value: PaymentMethod; label: string }[] = [
+  { value: "cash", label: "Efectivo" },
+  { value: "debit", label: "Tarjeta débito" },
+  { value: "credit", label: "Tarjeta crédito" },
+  { value: "transfer", label: "Transferencia" },
+];
+
+const PAY_LABEL: Record<PaymentMethod, string> = {
+  cash: "Efectivo",
+  debit: "Tarjeta débito",
+  credit: "Tarjeta crédito",
+  transfer: "Transferencia",
+};
 
 const STATUS_LABEL: Record<RoomServiceStatus, string> = {
   preparando: "En preparación",
@@ -71,6 +89,7 @@ export default function RoomServicePage() {
     products,
     charges,
     addRoomServiceOrder,
+    chargeRoomServiceOrder,
     deliverRoomServiceOrder,
     cancelRoomServiceOrder,
   } = useAppStore();
@@ -82,12 +101,22 @@ export default function RoomServicePage() {
 
   const [posOpen, setPosOpen] = useState(false);
   const [printMsg, setPrintMsg] = useState<string | null>(null);
+  // Cobro de un pedido (modal con medio de pago + propina).
+  const [charging, setCharging] = useState<RoomServiceOrder | null>(null);
+  const [chargeMethod, setChargeMethod] = useState<PaymentMethod>("cash");
+  const [chargeTip, setChargeTip] = useState<TipValue>({ amount: 0, method: "cash" });
+  // Cancelación de un pedido (pide motivo, queda en auditoría).
+  const [cancelling, setCancelling] = useState<RoomServiceOrder | null>(null);
 
   const list = [...roomService].sort((a, b) => {
     if (a.status !== b.status) return STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
     return b.createdAt.localeCompare(a.createdAt);
   });
   const preparing = roomService.filter((o) => o.status === "preparando").length;
+  // Pedidos entregados pero sin cobrar: la alerta que el cliente pidió para que
+  // ninguna bandeja quede sin cobro por error.
+  const unpaidDelivered = roomService.filter((o) => o.status === "entregado" && !o.paid);
+  const pendingCharge = roomService.filter((o) => o.status !== "cancelado" && !o.paid).length;
 
   function roomNumber(id: string) {
     return rooms.find((r) => r.id === id)?.number ?? id;
@@ -179,6 +208,42 @@ export default function RoomServicePage() {
     setPrintMsg(ok ? null : POPUP_BLOCKED);
   }
 
+  /** Comprobante de cobro (recibo), separado de la comanda de cocina. */
+  function printComprobante(o: RoomServiceOrder, method: PaymentMethod, tipAmount: number) {
+    const ok = printTicket(
+      comprobanteHtml({
+        folio: `Pedido ${o.id}`,
+        room: o.roomId ? `Habitación ${roomNumber(o.roomId)}` : "Pedido online",
+        at: formatDateTime(new Date()),
+        user: userLabel,
+        lines: o.items.map((it) => {
+          const p = products.find((x) => x.id === it.productId);
+          return {
+            qty: it.quantity,
+            name: p?.name ?? it.productId,
+            amount: (p?.price ?? 0) * it.quantity,
+          };
+        }),
+        total: o.total,
+        method: PAY_LABEL[method],
+        tip: tipAmount > 0 ? tipAmount : undefined,
+      }),
+      "Comprobante de cobro",
+    );
+    if (!ok) setPrintMsg(POPUP_BLOCKED);
+  }
+
+  /** Confirma el cobro del pedido: registra el pago, la propina y el comprobante. */
+  function confirmCharge() {
+    if (!charging) return;
+    const tip = chargeTip.amount > 0 ? chargeTip : undefined;
+    chargeRoomServiceOrder(charging.id, chargeMethod, userLabel, actor, tip);
+    printComprobante(charging, chargeMethod, chargeTip.amount);
+    setCharging(null);
+    setChargeMethod("cash");
+    setChargeTip({ amount: 0, method: "cash" });
+  }
+
   return (
     <div className="mx-auto max-w-5xl">
       <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
@@ -186,8 +251,8 @@ export default function RoomServicePage() {
           <span className="kicker text-gold">Operación</span>
           <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Room service</h1>
           <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-            Pedidos a la habitación. Al tomarlos sale la comanda por la impresora térmica para
-            la cocina; al entregarlos baja el stock y el total entra al corte del turno.
+            Pedidos a la habitación. Al tomarlos sale la comanda para la cocina; el cobro es un
+            paso aparte (con su comprobante) para que ninguna bandeja quede sin cobrar.
           </p>
         </div>
         <div className="flex shrink-0 gap-3">
@@ -204,11 +269,39 @@ export default function RoomServicePage() {
         </div>
       )}
 
-      <div className="mb-6 flex gap-3">
+      {/* Alerta: pedidos entregados que quedaron sin cobrar */}
+      {unpaidDelivered.length > 0 && (
+        <div className="mb-5 border border-busy/50 bg-busy/10 px-4 py-3" role="alert">
+          <p className="text-sm font-medium text-busy">
+            {unpaidDelivered.length} pedido{unpaidDelivered.length === 1 ? "" : "s"} entregado
+            {unpaidDelivered.length === 1 ? "" : "s"} sin cobrar
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">
+            {unpaidDelivered
+              .map((o) => `Hab. ${roomNumber(o.roomId)} (${formatCLP(o.total)})`)
+              .join(" · ")}
+            . Cobra antes de cerrar el turno.
+          </p>
+        </div>
+      )}
+
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="border border-line bg-surface/40 px-5 py-4">
           <span className="kicker text-dim">En preparación</span>
           <p className={cn("tnum mt-2 font-display text-2xl", preparing > 0 ? "text-clean" : "text-cream")}>
             {preparing}
+          </p>
+        </div>
+        <div className="border border-line bg-surface/40 px-5 py-4">
+          <span className="kicker text-dim">Por cobrar</span>
+          <p className={cn("tnum mt-2 font-display text-2xl", pendingCharge > 0 ? "text-gold" : "text-cream")}>
+            {pendingCharge}
+          </p>
+        </div>
+        <div className="border border-line bg-surface/40 px-5 py-4">
+          <span className="kicker text-dim">Sin cobrar (entregados)</span>
+          <p className={cn("tnum mt-2 font-display text-2xl", unpaidDelivered.length > 0 ? "text-busy" : "text-cream")}>
+            {unpaidDelivered.length}
           </p>
         </div>
         <div className="border border-line bg-surface/40 px-5 py-4">
@@ -237,6 +330,17 @@ export default function RoomServicePage() {
                     <span className={cn("kicker", STATUS_CLASS[o.status])}>
                       {STATUS_LABEL[o.status]}
                     </span>
+                    {/* Estado de cobro, independiente de la entrega */}
+                    {o.status !== "cancelado" &&
+                      (o.paid ? (
+                        <span className="rounded-xs border border-ok/50 px-2 py-0.5 text-[0.65rem] font-medium uppercase tracking-[0.1em] text-ok">
+                          Pagado{o.paymentMethod ? ` · ${PAY_LABEL[o.paymentMethod].replace("Tarjeta ", "")}` : ""}
+                        </span>
+                      ) : (
+                        <span className="rounded-xs border border-busy/60 bg-busy/10 px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-[0.1em] text-busy">
+                          Sin cobrar
+                        </span>
+                      ))}
                   </div>
                   <p className="mt-1 text-sm text-muted">
                     {o.items
@@ -251,7 +355,7 @@ export default function RoomServicePage() {
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-2">
                   <span className="tnum text-sm text-gold">{formatCLP(o.total)}</span>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => printOrder(o)}
@@ -259,11 +363,33 @@ export default function RoomServicePage() {
                     >
                       Comanda
                     </button>
+                    {o.paid && (
+                      <button
+                        type="button"
+                        onClick={() => o.paymentMethod && printComprobante(o, o.paymentMethod, 0)}
+                        className="text-xs uppercase tracking-[0.14em] text-dim transition-colors hover:text-gold"
+                      >
+                        Comprobante
+                      </button>
+                    )}
+                    {o.status !== "cancelado" && !o.paid && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChargeMethod("cash");
+                          setChargeTip({ amount: 0, method: "cash" });
+                          setCharging(o);
+                        }}
+                        className="border border-gold/60 px-3 py-1.5 text-xs uppercase tracking-[0.14em] text-gold transition-colors hover:bg-gold/10"
+                      >
+                        Cobrar
+                      </button>
+                    )}
                     {o.status === "preparando" && (
                       <>
                         <button
                           type="button"
-                          onClick={() => cancelRoomServiceOrder(o.id)}
+                          onClick={() => setCancelling(o)}
                           className="text-xs uppercase tracking-[0.14em] text-dim transition-colors hover:text-busy"
                         >
                           Cancelar
@@ -305,6 +431,70 @@ export default function RoomServicePage() {
             setPosOpen(false);
             // La comanda sale sola al tomar el pedido (flujo del cliente).
             printOrder(order);
+          }}
+        />
+      )}
+
+      {/* Cobro del pedido: medio de pago + propina + comprobante */}
+      {charging && (
+        <Modal
+          title={`Cobrar pedido · Habitación ${roomNumber(charging.roomId)}`}
+          subtitle={charging.items
+            .map((it) => `${it.quantity}× ${nameById.get(it.productId) ?? it.productId}`)
+            .join(" · ")}
+          onClose={() => setCharging(null)}
+        >
+          <div className="space-y-5">
+            <div className="flex items-baseline justify-between border-b border-line pb-4">
+              <span className="kicker text-dim">Total a cobrar</span>
+              <span className="tnum font-display text-2xl text-gold">
+                {formatCLP(charging.total)}
+              </span>
+            </div>
+            <div>
+              <span className="kicker text-dim">Medio de pago</span>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {PAY_METHODS.map((m) => (
+                  <button
+                    key={m.value}
+                    type="button"
+                    onClick={() => setChargeMethod(m.value)}
+                    className={cn(
+                      "border px-3 py-2.5 text-sm transition-colors",
+                      chargeMethod === m.value
+                        ? "border-gold/70 text-gold"
+                        : "border-line text-muted hover:border-line-strong hover:text-cream",
+                    )}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <TipInput value={chargeTip} onChange={setChargeTip} />
+            <p className="text-xs leading-relaxed text-dim">
+              Entra al corte del turno y sale el comprobante de cobro. El pedido queda marcado
+              como pagado.
+            </p>
+            <Button className="w-full" onClick={confirmCharge}>
+              Cobrar e imprimir comprobante
+            </Button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Cancelación de un pedido: exige motivo (trazabilidad) */}
+      {cancelling && (
+        <ReasonModal
+          title="Cancelar pedido"
+          subtitle={`Habitación ${roomNumber(cancelling.roomId)} · ${formatCLP(cancelling.total)}`}
+          description="El pedido quedará cancelado. Indica el motivo para dejar constancia."
+          presets={["Cliente canceló", "Error en la comanda", "Sin stock"]}
+          confirmLabel="Cancelar pedido"
+          onClose={() => setCancelling(null)}
+          onConfirm={(reason) => {
+            cancelRoomServiceOrder(cancelling.id, actor, reason);
+            setCancelling(null);
           }}
         />
       )}

@@ -79,6 +79,7 @@ export default function AuditoriaPage() {
             !q ||
             a.action.toLowerCase().includes(q) ||
             (a.target ?? "").toLowerCase().includes(q) ||
+            (a.reason ?? "").toLowerCase().includes(q) ||
             a.userName.toLowerCase().includes(q) ||
             a.module.toLowerCase().includes(q),
         )
@@ -188,6 +189,9 @@ export default function AuditoriaPage() {
                     </div>
                     <p className="mt-1 text-sm text-cream">{a.action}</p>
                     {a.target && <p className="text-xs text-muted">{a.target}</p>}
+                    {a.reason && (
+                      <p className="mt-0.5 text-xs text-clean">Motivo: {a.reason}</p>
+                    )}
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="text-sm text-cream">{a.userName}</p>
@@ -244,6 +248,13 @@ export default function AuditoriaPage() {
               <Row label="Fecha" value={formatDate(new Date(selected.at))} />
               <Row label="Hora" value={formatTime(new Date(selected.at))} />
             </dl>
+
+            {selected.reason && (
+              <div className="border-t border-line pt-4">
+                <p className="kicker text-dim">Motivo declarado</p>
+                <p className="mt-2 text-sm leading-relaxed text-cream">{selected.reason}</p>
+              </div>
+            )}
           </div>
         </Modal>
       )}

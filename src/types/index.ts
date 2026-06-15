@@ -124,6 +124,25 @@ export interface Cuadratura {
   expected: Record<PaymentMethod, number>; // lo que el sistema esperaba
 }
 
+/** Origen de una propina: de dónde salió el cobro que la generó. */
+export type TipSource = "habitacion" | "producto" | "roomservice";
+
+/**
+ * Propina registrada en un cobro. El sistema solo la registra para control de
+ * caja (no la distribuye). La propina con tarjeta entra junto con el pago; la
+ * de efectivo queda en la caja. Se agrupa en efectivo vs tarjeta para el corte.
+ */
+export interface Tip {
+  id: string;
+  amount: number;
+  /** Forma de pago de la propina (cash o cualquier medio electrónico). */
+  method: PaymentMethod;
+  at: string; // ISO
+  source: TipSource;
+  sourceLabel: string; // "Hab. 12", "Pizza Pepperoni", …
+  user: string; // quién la registró
+}
+
 export interface Transaction {
   id: string;
   roomId: string;
@@ -157,8 +176,9 @@ export interface Shift {
   credit: CashLine; // tarjeta de crédito
   transfer: CashLine; // transferencias bancarias
   expenses: CashLine; // gastos del turno
-  tipsCash: number; // propina en efectivo
-  tipsCard: number; // propina en tarjeta
+  tipsCash: number; // propina en efectivo (total del turno)
+  tipsCard: number; // propina en tarjeta (total del turno)
+  tips?: Tip[]; // detalle trazable de cada propina registrada en el turno
   branchId?: string;
 }
 
@@ -283,6 +303,7 @@ export interface AuditEntry {
   at: string; // ISO
   userName: string;
   userRole: Role;
+  reason?: string; // motivo declarado en acciones sensibles (anulaciones, ajustes)
 }
 
 export interface InventoryMovement {
@@ -390,6 +411,12 @@ export interface RoomServiceOrder {
   createdAt: string; // ISO
   deliveredAt?: string; // ISO
   user: string;
+  // Cobro del pedido, independiente de la entrega: un pedido se puede entregar
+  // antes o después de cobrarse; si se entrega sin cobrar, queda alertado.
+  paid?: boolean;
+  paymentMethod?: PaymentMethod;
+  paidAt?: string; // ISO
+  paidBy?: string; // quién cobró
 }
 
 /** Incidencia de mantención reportada por el aseo. */

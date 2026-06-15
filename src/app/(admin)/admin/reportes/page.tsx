@@ -68,7 +68,7 @@ function ChartCard({ title, hint, children }: { title: string; hint: string; chi
 }
 
 export default function ReportesPage() {
-  const { reservations, transactions, movements, products, rooms } = useAppStore();
+  const { reservations, transactions, movements, products, rooms, shift } = useAppStore();
   const { user } = useSession();
 
   const ingresosCat = useMemo(() => ingresosPorCategoria(reservations), [reservations]);
@@ -118,6 +118,25 @@ export default function ReportesPage() {
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
           Derivados de la operación en vivo: se mueven con cada reserva, pago y venta de producto.
         </p>
+      </div>
+
+      {/* Propinas del turno (control de caja: no son ingreso del motel) */}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="border border-line bg-surface/40 p-4">
+          <p className="kicker text-dim">Propinas en efectivo</p>
+          <p className="tnum mt-2 font-display text-2xl text-cream">{formatCLP(shift.tipsCash)}</p>
+        </div>
+        <div className="border border-line bg-surface/40 p-4">
+          <p className="kicker text-dim">Propinas con tarjeta</p>
+          <p className="tnum mt-2 font-display text-2xl text-cream">{formatCLP(shift.tipsCard)}</p>
+        </div>
+        <div className="col-span-2 border border-line bg-surface/40 p-4 sm:col-span-1">
+          <p className="kicker text-dim">Propinas del turno</p>
+          <p className="tnum mt-2 font-display text-2xl text-gold">
+            {formatCLP(shift.tipsCash + shift.tipsCard)}
+          </p>
+          <p className="mt-1 text-xs text-dim">{shift.tips?.length ?? 0} registradas</p>
+        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">

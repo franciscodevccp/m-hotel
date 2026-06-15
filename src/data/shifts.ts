@@ -1,4 +1,4 @@
-import type { Expense, Shift, Transaction } from "@/types";
+import type { Expense, Shift, Tip, Transaction } from "@/types";
 
 const SHIFT_USER = "Recepción · turno noche";
 
@@ -17,10 +17,20 @@ export const SEED_TRANSACTIONS: Transaction[] = [
   { id: "t-506", roomId: "12", method: "credit", amount: 90000, at: "2026-06-05T00:42:00", user: SHIFT_USER },
 ];
 
+// Propinas registradas en el turno (control de caja, no se distribuyen). La
+// suma cuadra con tipsCash (efectivo) y tipsCard (tarjeta) del corte.
+export const SEED_TIPS: Tip[] = [
+  { id: "tip-1", amount: 5000, method: "cash", at: "2026-06-04T22:20:00", source: "habitacion", sourceLabel: "Hab. 2", user: SHIFT_USER },
+  { id: "tip-2", amount: 12000, method: "credit", at: "2026-06-05T00:42:00", source: "habitacion", sourceLabel: "Hab. 12", user: SHIFT_USER },
+  { id: "tip-3", amount: 4500, method: "cash", at: "2026-06-04T23:05:00", source: "roomservice", sourceLabel: "Room service · Hab. 19", user: SHIFT_USER },
+  { id: "tip-4", amount: 15000, method: "debit", at: "2026-06-04T22:48:00", source: "habitacion", sourceLabel: "Hab. 7", user: SHIFT_USER },
+  { id: "tip-5", amount: 10000, method: "cash", at: "2026-06-05T00:10:00", source: "producto", sourceLabel: "Espumante Vionelli Rosé", user: SHIFT_USER },
+];
+
 // Turno abierto sembrado con los números del corte real del cliente (folio 1477).
 // El total tarjetas/transferencia del corte original (416.000 real / 501.000
 // deber) se reparte por medio; el descuadre fuerte sigue en tarjetas (−$85.000),
-// el dolor que cierra el trato.
+// el dolor que cierra el trato. tipsCash/tipsCard cuadran con SEED_TIPS.
 export const SEED_SHIFT: Shift = {
   id: CURRENT_SHIFT_ID,
   folio: 1477,
@@ -34,6 +44,7 @@ export const SEED_SHIFT: Shift = {
   expenses: { real: 0, expected: 0 },
   tipsCash: 19500,
   tipsCard: 27000,
+  tips: SEED_TIPS,
 };
 
 // Gastos del turno. Arranca vacío: registrar un gasto sube expenses.real y baja

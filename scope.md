@@ -37,6 +37,7 @@ Alcance cerrado. Lo que no está acá, no se construye (se deja como placeholder
 - Registrar pagos (efectivo / tarjeta / transferencia) asociados a una habitación.
 - Cierre de turno con cuadre: total esperado vs. registrado. Aquí se ve el valor de "no más descuadres".
 - Registro automático de quién y a qué hora (auditoría mock).
+- **Propinas en cada cobro**: cualquier cobro (habitación, productos, room service) ofrece registrar una propina con monto y forma de pago (efectivo o tarjeta). El sistema solo las registra para control de caja (no las distribuye): suman a las líneas de propina del corte y a un **panel de propinas del turno** con su origen (qué habitación/producto la generó). Aparecen en el corte, en el resumen y en reportes.
 
 **Reservas (`/admin/reservas`)**
 - Lista de reservas (las que llegan del flujo público + mock precargadas), con estado.
@@ -73,6 +74,15 @@ Todo simulado en memoria, funcional dentro de la demo:
 
 **Reposición (`/admin/bodegas`)**
 - El producto se elige con un **buscador de filtrado en vivo**: se escriben las primeras letras y la lista muestra solo coincidencias (nombre o código), con miniatura y saldos por bodega.
+
+**Room service (`/admin/room-service`)** — cobro separado de la entrega
+- El **cobro es un paso propio**: botón **Cobrar** (medio de pago + propina) que registra el pago en el corte e imprime un **comprobante de cobro**, distinto de la comanda de cocina.
+- Cada pedido muestra su estado de cobro (**Pagado** / **Sin cobrar**). Si un pedido se **entrega sin cobrar**, queda con alerta roja y suma a un contador de "sin cobrar (entregados)", para que ninguna bandeja quede sin cobrar por error.
+- Cancelar un pedido **exige motivo** y queda en auditoría.
+
+**Trazabilidad (transversal)**
+- Las acciones sensibles **piden un motivo** antes de ejecutarse (anular cortesía, cancelar pedido, quitar de lista negra, resolver anomalía, ajustar stock), con motivos sugeridos y texto libre.
+- El motivo, el responsable y la hora quedan en la **auditoría** (`/admin/auditoria`), visibles en la lista y en el detalle. Quitar de lista negra y cancelar pedidos —antes sin rastro— ahora dejan registro.
 
 ---
 

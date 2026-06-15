@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { ReasonModal } from "@/components/ui/ReasonModal";
 import { Select } from "@/components/ui/Select";
 import { CATEGORIES } from "@/data/categories";
 import { formatDateTime } from "@/lib/format";
@@ -72,6 +73,8 @@ export default function ConfiguracionPage() {
   const [blName, setBlName] = useState("");
   const [blRut, setBlRut] = useState("");
   const [blReason, setBlReason] = useState("");
+  const [removingBl, setRemovingBl] = useState<BlacklistEntry | null>(null);
+  const actor = user ? { name: user.name, role: user.role } : undefined;
 
   if (user && user.role !== "admin") {
     return (
@@ -113,7 +116,7 @@ export default function ConfiguracionPage() {
       rut: blRut.trim() || undefined,
       reason: blReason.trim(),
     };
-    addBlacklistEntry(entry);
+    addBlacklistEntry(entry, actor);
     setBlName("");
     setBlRut("");
     setBlReason("");
@@ -326,7 +329,7 @@ export default function ConfiguracionPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => removeBlacklistEntry(b.id)}
+                    onClick={() => setRemovingBl(b)}
                     className="shrink-0 text-xs uppercase tracking-[0.14em] text-dim transition-colors hover:text-busy"
                   >
                     Quitar
@@ -479,6 +482,23 @@ export default function ConfiguracionPage() {
             </Button>
           </div>
         </Modal>
+      )}
+
+      {removingBl && (
+        <ReasonModal
+          title="Quitar de la lista negra"
+          subtitle={`${removingBl.name}${removingBl.rut ? ` · ${removingBl.rut}` : ""}`}
+          description="Esta persona volverá a poder arrendar. Indica el motivo: queda en auditoría con tu usuario."
+          placeholder="Ej: error de registro, situación regularizada, autorizado por jefatura"
+          presets={["Error de registro", "Situación regularizada", "Autorizado por jefatura"]}
+          confirmLabel="Quitar de lista negra"
+          destructive={false}
+          onClose={() => setRemovingBl(null)}
+          onConfirm={(reason) => {
+            removeBlacklistEntry(removingBl.id, actor, reason);
+            setRemovingBl(null);
+          }}
+        />
       )}
     </div>
   );

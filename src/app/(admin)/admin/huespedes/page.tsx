@@ -8,6 +8,7 @@ import { SEED_GUESTS } from "@/data/guests";
 import { formatCLP, formatDate } from "@/lib/format";
 import { normalizeRut } from "@/lib/rut";
 import { makeId } from "@/lib/id";
+import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import type { Guest } from "@/types";
@@ -23,6 +24,8 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 export default function HuespedesPage() {
   const { blacklist, addBlacklistEntry } = useAppStore();
+  const { user } = useSession();
+  const actor = user ? { name: user.name, role: user.role } : undefined;
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Guest | null>(null);
 
@@ -50,12 +53,15 @@ export default function HuespedesPage() {
   const bloqueados = SEED_GUESTS.filter((g) => isBlocked(g)).length;
 
   function blockGuest(g: Guest) {
-    addBlacklistEntry({
-      id: makeId("b"),
-      name: g.name,
-      rut: g.rut,
-      reason: "Bloqueado desde el historial de huéspedes.",
-    });
+    addBlacklistEntry(
+      {
+        id: makeId("b"),
+        name: g.name,
+        rut: g.rut,
+        reason: "Bloqueado desde el historial de huéspedes.",
+      },
+      actor,
+    );
   }
 
   return (

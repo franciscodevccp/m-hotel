@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { CashTable } from "@/components/admin/CashTable";
 import { CorteTicket } from "@/components/admin/CorteTicket";
 import { ShiftSummary } from "@/components/admin/ShiftSummary";
+import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { MoneyInput } from "@/components/ui/MoneyInput";
@@ -82,6 +83,7 @@ export default function CajaPage() {
   const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [amount, setAmount] = useState(0);
+  const [payTip, setPayTip] = useState<TipValue>({ amount: 0, method: "cash" });
   const amountValid = amount > 0;
 
   function registerPayment(e: React.FormEvent) {
@@ -95,9 +97,10 @@ export default function CajaPage() {
       at: new Date().toISOString(),
       user: userLabel,
     };
-    addTransaction(transaction, actor);
+    addTransaction(transaction, actor, payTip.amount > 0 ? payTip : undefined);
     setAmount(0);
     setMethod("cash");
+    setPayTip({ amount: 0, method: "cash" });
     setModal(null);
   }
 
@@ -111,11 +114,22 @@ export default function CajaPage() {
   const saleMax = saleProduct?.stock ?? 0;
   const saleValid = Boolean(saleProduct) && saleQty > 0 && saleQty <= saleMax;
 
+  const [saleTip, setSaleTip] = useState<TipValue>({ amount: 0, method: "cash" });
+
   function registerSale(e: React.FormEvent) {
     e.preventDefault();
     if (!saleProduct || saleQty <= 0) return;
-    sellProduct(saleProduct.id, saleQty, "presencial", shift.id, userLabel, actor);
+    sellProduct(
+      saleProduct.id,
+      saleQty,
+      "presencial",
+      shift.id,
+      userLabel,
+      actor,
+      saleTip.amount > 0 ? saleTip : undefined,
+    );
     setSaleQty(1);
+    setSaleTip({ amount: 0, method: "cash" });
     setModal(null);
   }
 
@@ -157,6 +171,36 @@ export default function CajaPage() {
       <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
         <div className="space-y-6">
           <ShiftSummary shift={shift} transactions={transactions} />
+
+          {/* Propinas del turno: detalle trazable (control de caja, no se distribuyen) */}
+          {(shift.tips?.length ?? 0) > 0 && (
+            <div className="border border-line bg-surface/40">
+              <div className="flex items-baseline justify-between border-b border-line px-5 py-3">
+                <span className="kicker text-dim">Propinas del turno</span>
+                <span className="tnum text-sm text-gold">
+                  {formatCLP(shift.tipsCash + shift.tipsCard)}
+                </span>
+              </div>
+              <ul className="divide-y divide-line">
+                {(shift.tips ?? []).map((t) => (
+                  <li key={t.id} className="flex items-baseline justify-between gap-4 px-5 py-3">
+                    <span className="min-w-0 text-sm text-muted">
+                      <span className="text-cream">{t.sourceLabel}</span> ·{" "}
+                      {t.method === "cash" ? "efectivo" : "tarjeta"} ·{" "}
+                      {new Date(t.at).toLocaleTimeString("es-CL", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                    <span className="tnum shrink-0 text-sm text-gold">{formatCLP(t.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="border-t border-line px-5 py-2.5 text-xs leading-relaxed text-dim">
+                Solo se registran para control de caja; el sistema no las distribuye.
+              </p>
+            </div>
+          )}
 
           {/* Cuadraturas parciales del turno */}
           {cuadraturas.length > 0 && (
@@ -277,6 +321,8 @@ export default function CajaPage() {
               />
             </div>
 
+            <TipInput value={payTip} onChange={setPayTip} />
+
             <Button type="submit" className="w-full" disabled={!amountValid}>
               Guardar pago
             </Button>
@@ -338,6 +384,8 @@ export default function CajaPage() {
             <p className="text-xs leading-relaxed text-dim">
               Descuenta del stock y entra al efectivo del corte del turno.
             </p>
+
+            <TipInput value={saleTip} onChange={setSaleTip} />
 
             <Button
               type="submit"

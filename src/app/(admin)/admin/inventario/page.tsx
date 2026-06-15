@@ -636,12 +636,13 @@ export default function InventarioPage() {
         <AdjustModal
           product={adjusting}
           onClose={() => setAdjusting(null)}
-          onApply={(delta) => {
+          onApply={(delta, reason) => {
             adjustStock(
               adjusting.id,
               delta,
               user ? `${user.roleLabel} · ${user.name}` : undefined,
               actor,
+              reason,
             );
             setAdjusting(null);
           }}
@@ -999,6 +1000,14 @@ function MovementsModal({
   );
 }
 
+const ADJUST_REASONS = [
+  "Conteo físico",
+  "Daño / merma",
+  "Pérdida",
+  "Vencimiento",
+  "Corrección de carga",
+];
+
 function AdjustModal({
   product,
   onClose,
@@ -1006,9 +1015,10 @@ function AdjustModal({
 }: {
   product: Product;
   onClose: () => void;
-  onApply: (delta: number) => void;
+  onApply: (delta: number, reason: string) => void;
 }) {
   const [delta, setDelta] = useState(0);
+  const [reason, setReason] = useState("");
   const next = Math.max(0, product.stock + delta);
 
   return (
@@ -1063,7 +1073,39 @@ function AdjustModal({
           <span className="tnum text-sm text-gold">{next}</span>
         </div>
 
-        <Button className="w-full" onClick={() => onApply(delta)} disabled={delta === 0}>
+        {/* Motivo del ajuste: queda en auditoría y en el movimiento (trazabilidad) */}
+        <div className="border-t border-line pt-4">
+          <span className="kicker text-dim">Motivo del ajuste</span>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {ADJUST_REASONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setReason(r)}
+                className={cn(
+                  "border px-3 py-1.5 text-xs transition-colors",
+                  reason === r
+                    ? "border-gold/70 text-gold"
+                    : "border-line text-muted hover:border-line-strong hover:text-cream",
+                )}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Motivo (obligatorio)"
+            className="mt-2 min-h-[44px] w-full rounded-sm border border-line bg-surface px-3 py-2.5 text-sm text-cream placeholder:text-dim focus:border-gold/60 focus-visible:outline-none"
+          />
+        </div>
+
+        <Button
+          className="w-full"
+          onClick={() => onApply(delta, reason.trim())}
+          disabled={delta === 0 || reason.trim().length < 3}
+        >
           Aplicar ajuste
         </Button>
       </div>

@@ -82,6 +82,8 @@ import type {
   ShopSettings,
   StaffUser,
   StockCount,
+  Tip,
+  TipSource,
   Transaction,
   Transfer,
   TransferItem,
@@ -89,16 +91,66 @@ import type {
   Warehouse,
 } from "@/types";
 
-// v19: cortesías a nivel habitación (listado editable que acumula toques y
-// funciona sin check-in), cobro de la pieza sin liberar y comanda con valor
-// de habitación.
-const STORAGE_KEY = "m-motel-state-v19";
+// v20: propinas trazables en cada cobro, cobro de room service separado de la
+// entrega (con comprobante y alerta de entregado sin cobrar) y motivo
+// obligatorio en acciones sensibles (anulaciones, ajustes, cancelaciones).
+const STORAGE_KEY = "m-motel-state-v20";
 
 /** Suma a ambas líneas del corte: lo registrado por el sistema es lo que debería
  * haber (deber) y, con el turno abierto, se asume que también está (real). La
  * diferencia solo nace en el arqueo del cierre. */
 function addToLine(line: CashLine, amount: number): CashLine {
   return { real: line.real + amount, expected: line.expected + amount };
+}
+
+/** Cómo viene una propina desde la UI: monto y forma de pago. */
+type TipInput = { amount: number; method: PaymentMethod };
+
+/**
+ * Registra una propina en el turno (pedido del cliente: solo se registra, no se
+ * distribuye). Se lleva aparte de las líneas de venta — agrupada en efectivo vs
+ * tarjeta, como en el corte real del cliente — y deja su rastro trazable con el
+ * origen del cobro. Devuelve el turno actualizado y la propina creada (o el
+ * turno intacto si no hubo propina).
+ */
+function registerTip(
+  shift: Shift,
+  input: TipInput | undefined,
+  source: TipSource,
+  sourceLabel: string,
+  user: string,
+): { shift: Shift; tip: Tip | null } {
+  if (!input || input.amount <= 0) return { shift, tip: null };
+  const tip: Tip = {
+    id: makeId("tip"),
+    amount: input.amount,
+    method: input.method,
+    at: new Date().toISOString(),
+    source,
+    sourceLabel,
+    user,
+  };
+  const isCash = input.method === "cash";
+  return {
+    shift: {
+      ...shift,
+      tipsCash: shift.tipsCash + (isCash ? input.amount : 0),
+      tipsCard: shift.tipsCard + (isCash ? 0 : input.amount),
+      tips: [tip, ...(shift.tips ?? [])],
+    },
+    tip,
+  };
+}
+
+/** Entrada de auditoría de una propina registrada (origen y forma de pago). */
+function tipAudit(tip: Tip, actor?: Actor): AuditEntry {
+  return auditEntry(
+    "crear",
+    "Registró una propina",
+    "Caja",
+    `${formatCLP(tip.amount)} · ${tip.method === "cash" ? "efectivo" : "tarjeta"} · ${tip.sourceLabel}`,
+    actor,
+  );
 }
 
 const PAYMENT_LABEL: Record<PaymentMethod, string> = {
@@ -123,13 +175,16 @@ const ROOM_STATUS_LABEL: Record<RoomStatus, string> = {
 
 let auditSeq = 0;
 
-/** Entrada de auditoría de una acción del panel (la audita quien la ejecuta). */
+/** Entrada de auditoría de una acción del panel (la audita quien la ejecuta).
+ * `reason` deja constancia del motivo en acciones sensibles (anulaciones,
+ * ajustes de stock, cancelaciones), pedido del cliente para trazabilidad. */
 function auditEntry(
   type: AuditType,
   action: string,
   module: string,
   target?: string,
   actor?: Actor,
+  reason?: string,
 ): AuditEntry {
   auditSeq += 1;
   return {
@@ -141,6 +196,7 @@ function auditEntry(
     at: new Date().toISOString(),
     userName: actor?.name ?? "Sistema",
     userRole: actor?.role ?? "recepcion",
+    reason: reason?.trim() || undefined,
   };
 }
 
@@ -254,8 +310,8 @@ interface AppStore extends AppState {
   updateCleaningKit: (categoryId: CategoryId, items: CleaningKitItem[], actor?: Actor) => void;
   /** Registra una anomalía/incidente del turno. */
   addAnomaly: (anomaly: Anomaly, actor?: Actor) => void;
-  /** Marca una anomalía como resuelta. */
-  resolveAnomaly: (id: string, actor?: Actor) => void;
+  /** Marca una anomalía como resuelta (con la resolución como motivo). */
+  resolveAnomaly: (id: string, actor?: Actor, reason?: string) => void;
   /** Crea una carga de lavado (recolectada). */
   addLaundryLoad: (load: LaundryLoad) => void;
   /** Avanza la carga por sus etapas y asigna máquina (lavadora/secadora). */
@@ -266,10 +322,18 @@ interface AppStore extends AppState {
   addLinenIncident: (incident: LinenIncident) => void;
   /** Crea un pedido de room service (queda en preparación). */
   addRoomServiceOrder: (order: RoomServiceOrder) => void;
-  /** Entrega el pedido: baja stock de cada ítem y cobra el total al corte. */
+  /** Cobra un pedido: registra el pago, lo marca pagado y entra al corte (con propina opcional). */
+  chargeRoomServiceOrder: (
+    id: string,
+    method: PaymentMethod,
+    user?: string,
+    actor?: Actor,
+    tip?: TipInput,
+  ) => void;
+  /** Entrega el pedido: baja stock de cada ítem. No cobra (el cobro es un paso aparte). */
   deliverRoomServiceOrder: (id: string, user?: string, actor?: Actor) => void;
-  /** Cancela un pedido en preparación. */
-  cancelRoomServiceOrder: (id: string) => void;
+  /** Cancela un pedido en preparación, dejando el motivo en auditoría. */
+  cancelRoomServiceOrder: (id: string, actor?: Actor, reason?: string) => void;
   /** Check-in: ocupa la habitación con un bloque y registra la estancia. */
   checkIn: (
     roomId: string,
@@ -280,7 +344,13 @@ interface AppStore extends AppState {
     actor?: Actor,
   ) => void;
   /** Check-out: libera la habitación (queda en limpieza) y opcionalmente cobra la estancia. */
-  checkOut: (roomId: string, method?: PaymentMethod, user?: string, actor?: Actor) => void;
+  checkOut: (
+    roomId: string,
+    method?: PaymentMethod,
+    user?: string,
+    actor?: Actor,
+    tip?: TipInput,
+  ) => void;
   /** Cambio de pieza: traslada la estancia en curso a otra habitación disponible. */
   moveRoom: (fromId: string, toId: string, actor?: Actor) => void;
   /** Registra una cortesía a la habitación (sin cobro): baja stock con rastro. */
@@ -291,19 +361,25 @@ interface AppStore extends AppState {
     actor?: Actor,
     label?: string,
   ) => void;
-  /** Anula una cortesía cargada por error: repone el stock y deja rastro. */
-  removeCourtesy: (roomId: string, entryId: string, actor?: Actor) => void;
+  /** Anula una cortesía cargada por error: repone el stock y deja rastro y motivo. */
+  removeCourtesy: (roomId: string, entryId: string, actor?: Actor, reason?: string) => void;
   /** Corrige la cantidad de una cortesía ya registrada (ajusta el stock por la diferencia). */
   setCourtesyQuantity: (roomId: string, entryId: string, quantity: number, actor?: Actor) => void;
   /** Ampliar estancia: extiende el término y suma la hora adicional al total. */
   extendStay: (roomId: string, extraHours: number, actor?: Actor) => void;
-  /** Cobra un ticket pendiente en la pieza: el pago entra al corte del turno. */
-  payCharge: (chargeId: string, method: PaymentMethod, user?: string, actor?: Actor) => void;
+  /** Cobra un ticket pendiente en la pieza: el pago entra al corte del turno (con propina opcional). */
+  payCharge: (
+    chargeId: string,
+    method: PaymentMethod,
+    user?: string,
+    actor?: Actor,
+    tip?: TipInput,
+  ) => void;
   /** Registra nombre y RUT del huésped de una pieza ocupada (escaneo de la camarera). */
   updateStayGuest: (roomId: string, name: string, rut: string, actor?: Actor) => void;
   /** Cuadratura parcial: arqueo intermedio del turno, sin cerrar la caja. */
   logCuadratura: (counted: Record<PaymentMethod, number>, user?: string, actor?: Actor) => void;
-  addTransaction: (transaction: Transaction, actor?: Actor) => void;
+  addTransaction: (transaction: Transaction, actor?: Actor, tip?: TipInput) => void;
   /** Registra un gasto del turno: entra a la línea de gastos del corte. */
   addExpense: (expense: Expense, actor?: Actor) => void;
   /**
@@ -317,9 +393,10 @@ interface AppStore extends AppState {
     refId?: string,
     user?: string,
     actor?: Actor,
+    tip?: TipInput,
   ) => void;
-  /** Ajuste manual de stock (+/-): deja un movimiento de ingreso o ajuste. */
-  adjustStock: (productId: string, delta: number, user?: string, actor?: Actor) => void;
+  /** Ajuste manual de stock (+/-): deja un movimiento de ingreso o ajuste, con motivo. */
+  adjustStock: (productId: string, delta: number, user?: string, actor?: Actor, reason?: string) => void;
   addProduct: (product: Product, actor?: Actor) => void;
   updateProduct: (product: Product, actor?: Actor) => void;
   addPackage: (pkg: Package) => void;
@@ -333,8 +410,9 @@ interface AppStore extends AppState {
   updateSettings: (patch: Partial<VenueSettings>) => void;
   addUser: (user: StaffUser) => void;
   updateUser: (user: StaffUser) => void;
-  addBlacklistEntry: (entry: BlacklistEntry) => void;
-  removeBlacklistEntry: (id: string) => void;
+  addBlacklistEntry: (entry: BlacklistEntry, actor?: Actor) => void;
+  /** Quita a alguien de la lista negra: exige motivo y queda en auditoría. */
+  removeBlacklistEntry: (id: string, actor?: Actor, reason?: string) => void;
   /** Simula un respaldo en la nube: deja la marca de tiempo del último respaldo. */
   backupNow: () => void;
   /** Crea un pedido en la tienda online (checkout público). */
@@ -825,7 +903,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const resolveAnomaly = useCallback((id: string, actor?: Actor) => {
+  const resolveAnomaly = useCallback((id: string, actor?: Actor, reason?: string) => {
     setState((prev) => {
       const anomaly = prev.anomalies.find((a) => a.id === id);
       return {
@@ -841,6 +919,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                   ? `${anomaly.description.slice(0, 57)}…`
                   : anomaly.description,
                 actor,
+                reason,
               ),
               ...prev.audit,
             ]
@@ -896,10 +975,66 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     setState((prev) => ({ ...prev, roomService: [order, ...prev.roomService] }));
   }, []);
 
+  /**
+   * Cobra un pedido de room service: registra el pago como transacción del
+   * turno, lo marca pagado y suma la propina (si la hay). El cobro es un paso
+   * propio, separado de la entrega — para que un pedido entregado nunca quede
+   * sin cobrar por error (pedido del cliente).
+   */
+  const chargeRoomServiceOrder = useCallback(
+    (id: string, method: PaymentMethod, user?: string, actor?: Actor, tip?: TipInput) => {
+      setState((prev) => {
+        const order = prev.roomService.find((o) => o.id === id);
+        if (!order || order.paid || order.status === "cancelado") return prev;
+        const now = new Date().toISOString();
+        const room = prev.rooms.find((r) => r.id === order.roomId);
+        const tx: Transaction = {
+          id: makeId("t"),
+          roomId: order.roomId,
+          method,
+          amount: order.total,
+          at: now,
+          user: user ?? prev.shift.user,
+          branchId: "limache",
+        };
+        const tipped = registerTip(
+          { ...prev.shift, [method]: addToLine(prev.shift[method], order.total) },
+          tip,
+          "roomservice",
+          `Room service · Hab. ${room?.number ?? order.roomId}`,
+          user ?? prev.shift.user,
+        );
+        return {
+          ...prev,
+          transactions: [tx, ...prev.transactions],
+          shift: tipped.shift,
+          roomService: prev.roomService.map((o) =>
+            o.id === id
+              ? { ...o, paid: true, paymentMethod: method, paidAt: now, paidBy: user ?? prev.shift.user }
+              : o,
+          ),
+          audit: [
+            ...(tipped.tip ? [tipAudit(tipped.tip, actor)] : []),
+            auditEntry(
+              "crear",
+              "Cobró un pedido de room service",
+              "Room service",
+              `Habitación ${room?.number ?? order.roomId} · ${PAYMENT_LABEL[method]} · ${formatCLP(order.total)}`,
+              actor,
+            ),
+            ...prev.audit,
+          ],
+        };
+      });
+    },
+    [],
+  );
+
   const deliverRoomServiceOrder = useCallback((id: string, user?: string, actor?: Actor) => {
     setState((prev) => {
       const order = prev.roomService.find((o) => o.id === id);
       if (!order || order.status !== "preparando") return prev;
+      const room = prev.rooms.find((r) => r.id === order.roomId);
       const at = new Date().toISOString();
       const movements: InventoryMovement[] = order.items.map((item, i) => ({
         id: `${makeId("m")}-${i}`,
@@ -914,12 +1049,12 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         const item = order.items.find((it) => it.productId === p.id);
         return item ? { ...p, stock: Math.max(0, p.stock - item.quantity) } : p;
       });
+      // La entrega baja el stock; el cobro es un paso aparte. Si se entrega sin
+      // cobrar, el pedido queda alertado hasta que se cobre.
       return {
         ...prev,
         products,
         movements: [...movements, ...prev.movements],
-        // El pedido entregado se cobra al efectivo del corte del turno.
-        shift: { ...prev.shift, cash: addToLine(prev.shift.cash, order.total) },
         roomService: prev.roomService.map((o) =>
           o.id === id ? { ...o, status: "entregado", deliveredAt: at } : o,
         ),
@@ -928,7 +1063,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             "estado",
             "Entregó un pedido a la habitación",
             "Room service",
-            `Habitación ${order.roomId} · ${formatCLP(order.total)}`,
+            `Habitación ${room?.number ?? order.roomId} · ${formatCLP(order.total)}${order.paid ? " · cobrado" : " · SIN COBRAR"}`,
             actor,
           ),
           ...prev.audit,
@@ -937,13 +1072,29 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const cancelRoomServiceOrder = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      roomService: prev.roomService.map((o) =>
-        o.id === id && o.status === "preparando" ? { ...o, status: "cancelado" } : o,
-      ),
-    }));
+  const cancelRoomServiceOrder = useCallback((id: string, actor?: Actor, reason?: string) => {
+    setState((prev) => {
+      const order = prev.roomService.find((o) => o.id === id);
+      if (!order || order.status !== "preparando") return prev;
+      const room = prev.rooms.find((r) => r.id === order.roomId);
+      return {
+        ...prev,
+        roomService: prev.roomService.map((o) =>
+          o.id === id ? { ...o, status: "cancelado" } : o,
+        ),
+        audit: [
+          auditEntry(
+            "eliminar",
+            "Canceló un pedido de room service",
+            "Room service",
+            `Habitación ${room?.number ?? order.roomId} · ${formatCLP(order.total)}`,
+            actor,
+            reason,
+          ),
+          ...prev.audit,
+        ],
+      };
+    });
   }, []);
 
   const checkIn = useCallback(
@@ -1106,7 +1257,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const removeCourtesy = useCallback((roomId: string, entryId: string, actor?: Actor) => {
+  const removeCourtesy = useCallback((roomId: string, entryId: string, actor?: Actor, reason?: string) => {
     setState((prev) => {
       const room = prev.rooms.find((r) => r.id === roomId);
       const entry = room?.courtesies?.find((c) => c.id === entryId);
@@ -1142,6 +1293,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             "Cortesías",
             `Habitación ${room.number} · ${entry.quantity}× ${entry.label} · stock repuesto`,
             actor,
+            reason,
           ),
           ...prev.audit,
         ],
@@ -1198,7 +1350,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const payCharge = useCallback(
-    (chargeId: string, method: PaymentMethod, user?: string, actor?: Actor) => {
+    (chargeId: string, method: PaymentMethod, user?: string, actor?: Actor, tip?: TipInput) => {
       setState((prev) => {
         const charge = prev.charges.find((c) => c.id === chargeId);
         if (!charge || charge.status !== "pendiente") return prev;
@@ -1213,10 +1365,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           user: user ?? prev.shift.user,
           branchId: "limache",
         };
+        // La propina (si la hay) se registra aparte, con el origen del cobro.
+        const tipped = registerTip(
+          { ...prev.shift, [method]: addToLine(prev.shift[method], charge.amount) },
+          tip,
+          "habitacion",
+          `Hab. ${room?.number ?? charge.roomId}`,
+          user ?? prev.shift.user,
+        );
         return {
           ...prev,
           transactions: [tx, ...prev.transactions],
-          shift: { ...prev.shift, [method]: addToLine(prev.shift[method], charge.amount) },
+          shift: tipped.shift,
           charges: prev.charges.map((c) =>
             c.id === chargeId ? { ...c, status: "pagado", paidAt: now, method, by: user } : c,
           ),
@@ -1226,6 +1386,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               : r,
           ),
           audit: [
+            ...(tipped.tip ? [tipAudit(tipped.tip, actor)] : []),
             auditEntry(
               "crear",
               "Cobró una estancia en la pieza",
@@ -1317,13 +1478,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const checkOut = useCallback(
-    (roomId: string, method?: PaymentMethod, user?: string, actor?: Actor) => {
+    (roomId: string, method?: PaymentMethod, user?: string, actor?: Actor, tip?: TipInput) => {
     setState((prev) => {
       const room = prev.rooms.find((r) => r.id === roomId);
       if (!room) return prev;
       let transactions = prev.transactions;
       let shift = prev.shift;
       let charges = prev.charges;
+      let tipEntry: Tip | null = null;
       // El bloque se cobra en la pieza al inicio; al check-out solo se liquida
       // lo que siga pendiente (p. ej. horas adicionales).
       const pending = prev.charges.filter((c) => c.roomId === roomId && c.status === "pendiente");
@@ -1347,6 +1509,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             ? { ...c, status: "pagado" as const, paidAt: now, method, by: user }
             : c,
         );
+        const tipped = registerTip(shift, tip, "habitacion", `Hab. ${room.number}`, user ?? prev.shift.user);
+        shift = tipped.shift;
+        tipEntry = tipped.tip;
       }
       const cobro =
         method && pendingSum > 0
@@ -1358,6 +1523,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         shift,
         charges,
         audit: [
+          ...(tipEntry ? [tipAudit(tipEntry, actor)] : []),
           auditEntry(
             "estado",
             "Hizo un check-out",
@@ -1479,17 +1645,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const addTransaction = useCallback((transaction: Transaction, actor?: Actor) => {
+  const addTransaction = useCallback((transaction: Transaction, actor?: Actor, tip?: TipInput) => {
     setState((prev) => {
       // Cada medio de pago acumula en su propia línea del arqueo.
-      return {
-        ...prev,
-        transactions: [transaction, ...prev.transactions],
-        shift: {
+      const tipped = registerTip(
+        {
           ...prev.shift,
           [transaction.method]: addToLine(prev.shift[transaction.method], transaction.amount),
         },
+        tip,
+        "habitacion",
+        `Hab. ${transaction.roomId}`,
+        transaction.user,
+      );
+      return {
+        ...prev,
+        transactions: [transaction, ...prev.transactions],
+        shift: tipped.shift,
         audit: [
+          ...(tipped.tip ? [tipAudit(tipped.tip, actor)] : []),
           auditEntry(
             "crear",
             "Registró un pago",
@@ -1532,6 +1706,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       refId?: string,
       user?: string,
       actor?: Actor,
+      tip?: TipInput,
     ) => {
       setState((prev) => {
         const product = prev.products.find((p) => p.id === productId);
@@ -1547,10 +1722,18 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         };
         // La venta presencial entra al efectivo del turno (corte de caja).
         const saleAmount = product.price * quantity;
-        const shift =
+        const baseShift =
           channel === "presencial"
             ? { ...prev.shift, cash: addToLine(prev.shift.cash, saleAmount) }
             : prev.shift;
+        // La propina solo aplica a la venta presencial (en recepción).
+        const tipped = registerTip(
+          baseShift,
+          channel === "presencial" ? tip : undefined,
+          "producto",
+          product.name,
+          user ?? prev.shift.user,
+        );
         return {
           ...prev,
           // El stock nunca queda negativo: vender sin saldo es justo lo que el
@@ -1559,8 +1742,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             p.id === productId ? { ...p, stock: Math.max(0, p.stock - quantity) } : p,
           ),
           movements: [movement, ...prev.movements],
-          shift,
+          shift: tipped.shift,
           audit: [
+            ...(tipped.tip ? [tipAudit(tipped.tip, actor)] : []),
             auditEntry(
               "crear",
               channel === "online" ? "Registró una venta online" : "Registró una venta",
@@ -1576,37 +1760,42 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const adjustStock = useCallback((productId: string, delta: number, user?: string, actor?: Actor) => {
-    setState((prev) => {
-      const product = prev.products.find((p) => p.id === productId);
-      if (!product || delta === 0) return prev;
-      const movement: InventoryMovement = {
-        id: makeId("m"),
-        productId,
-        type: delta > 0 ? "ingreso" : "ajuste",
-        quantity: delta,
-        at: new Date().toISOString(),
-        user,
-      };
-      return {
-        ...prev,
-        products: prev.products.map((p) =>
-          p.id === productId ? { ...p, stock: Math.max(0, p.stock + delta) } : p,
-        ),
-        movements: [movement, ...prev.movements],
-        audit: [
-          auditEntry(
-            "editar",
-            "Ajustó stock",
-            "Inventario",
-            `${product.name} · ${delta > 0 ? "+" : ""}${delta}`,
-            actor,
+  const adjustStock = useCallback(
+    (productId: string, delta: number, user?: string, actor?: Actor, reason?: string) => {
+      setState((prev) => {
+        const product = prev.products.find((p) => p.id === productId);
+        if (!product || delta === 0) return prev;
+        const movement: InventoryMovement = {
+          id: makeId("m"),
+          productId,
+          type: delta > 0 ? "ingreso" : "ajuste",
+          quantity: delta,
+          at: new Date().toISOString(),
+          refId: reason ? `ajuste-${reason}` : undefined,
+          user: reason ? `${user ?? "Ajuste"} · ${reason}` : user,
+        };
+        return {
+          ...prev,
+          products: prev.products.map((p) =>
+            p.id === productId ? { ...p, stock: Math.max(0, p.stock + delta) } : p,
           ),
-          ...prev.audit,
-        ],
-      };
-    });
-  }, []);
+          movements: [movement, ...prev.movements],
+          audit: [
+            auditEntry(
+              "editar",
+              "Ajustó stock",
+              "Inventario",
+              `${product.name} · ${delta > 0 ? "+" : ""}${delta}`,
+              actor,
+              reason,
+            ),
+            ...prev.audit,
+          ],
+        };
+      });
+    },
+    [],
+  );
 
   const addProduct = useCallback((product: Product, actor?: Actor) => {
     setState((prev) => ({
@@ -1710,12 +1899,44 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
-  const addBlacklistEntry = useCallback((entry: BlacklistEntry) => {
-    setState((prev) => ({ ...prev, blacklist: [entry, ...prev.blacklist] }));
+  const addBlacklistEntry = useCallback((entry: BlacklistEntry, actor?: Actor) => {
+    setState((prev) => ({
+      ...prev,
+      blacklist: [entry, ...prev.blacklist],
+      audit: [
+        auditEntry(
+          "crear",
+          "Agregó a la lista negra",
+          "Lista negra",
+          `${entry.name}${entry.rut ? ` · ${entry.rut}` : ""}`,
+          actor,
+        ),
+        ...prev.audit,
+      ],
+    }));
   }, []);
 
-  const removeBlacklistEntry = useCallback((id: string) => {
-    setState((prev) => ({ ...prev, blacklist: prev.blacklist.filter((b) => b.id !== id) }));
+  const removeBlacklistEntry = useCallback((id: string, actor?: Actor, reason?: string) => {
+    setState((prev) => {
+      const entry = prev.blacklist.find((b) => b.id === id);
+      return {
+        ...prev,
+        blacklist: prev.blacklist.filter((b) => b.id !== id),
+        audit: entry
+          ? [
+              auditEntry(
+                "eliminar",
+                "Quitó a alguien de la lista negra",
+                "Lista negra",
+                `${entry.name}${entry.rut ? ` · ${entry.rut}` : ""}`,
+                actor,
+                reason,
+              ),
+              ...prev.audit,
+            ]
+          : prev.audit,
+      };
+    });
   }, []);
 
   const backupNow = useCallback(() => {
@@ -2250,6 +2471,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
             expenses: { real: 0, expected: 0 },
             tipsCash: 0,
             tipsCard: 0,
+            tips: [],
             branchId: "limache",
           },
           transactions: [],
@@ -2308,6 +2530,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     takeLaundryLoad,
     addLinenIncident,
     addRoomServiceOrder,
+    chargeRoomServiceOrder,
     deliverRoomServiceOrder,
     cancelRoomServiceOrder,
     checkIn,

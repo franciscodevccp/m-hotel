@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { COURTESY_MENU, openingPackFor, type CourtesyItem } from "@/data/courtesies";
 import { SEED_GUESTS } from "@/data/guests";
 import { IdScanModal } from "@/components/admin/IdScanModal";
+import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { ImagePlaceholder } from "@/components/ui/ImagePlaceholder";
@@ -79,6 +80,7 @@ export function RoomBoard() {
   const [query, setQuery] = useState("");
 
   // Estado de los formularios del modal.
+  const [tip, setTip] = useState<TipValue>({ amount: 0, method: "cash" });
   const [day, setDay] = useState<DayType>("weekday");
   const [duration, setDuration] = useState<Duration | null>(null);
   const [guestName, setGuestName] = useState("");
@@ -147,6 +149,7 @@ export function RoomBoard() {
     setGuestRut("");
     setScanOpen(false);
     setPayMethod("cash");
+    setTip({ amount: 0, method: "cash" });
     setMoveTarget("");
     setCourtesyMsg(null);
   }
@@ -203,12 +206,15 @@ export function RoomBoard() {
 
   /** Cobra todos los tickets pendientes de la pieza sin liberarla. */
   function payRoom(room: Room, method: PaymentMethod) {
-    charges
-      .filter((c) => c.roomId === room.id && c.status === "pendiente")
-      .forEach((c) => payCharge(c.id, method, userLabel, actor));
-    setCourtesyMsg(
-      `Cobro registrado (${PAY_METHODS.find((m) => m.value === method)?.label.toLowerCase()}). La habitación sigue ocupada.`,
+    const pending = charges.filter((c) => c.roomId === room.id && c.status === "pendiente");
+    // La propina (si la hay) se registra una sola vez, junto al primer ticket.
+    pending.forEach((c, i) =>
+      payCharge(c.id, method, userLabel, actor, i === 0 && tip.amount > 0 ? tip : undefined),
     );
+    setCourtesyMsg(
+      `Cobro registrado (${PAY_METHODS.find((m) => m.value === method)?.label.toLowerCase()})${tip.amount > 0 ? ` + propina ${formatCLP(tip.amount)}` : ""}. La habitación sigue ocupada.`,
+    );
+    setTip({ amount: 0, method: "cash" });
     setView("main");
   }
 
@@ -663,6 +669,7 @@ export function RoomBoard() {
                 El pago entra al corte del turno y la habitación sigue ocupada hasta que el
                 huésped se retire (Liberar habitación).
               </p>
+              <TipInput value={tip} onChange={setTip} />
               <div className="flex gap-3">
                 <Button variant="ghost" onClick={() => setView("main")}>
                   Volver
@@ -727,6 +734,7 @@ export function RoomBoard() {
                       ? "La habitación quedará en limpieza sin registrar el saldo."
                       : "El saldo entra al corte del turno y la habitación pasa a limpieza."}
                   </p>
+                  {payMethod !== "none" && <TipInput value={tip} onChange={setTip} />}
                 </>
               ) : (
                 <div className="border-b border-line pb-4">
@@ -749,11 +757,13 @@ export function RoomBoard() {
                 <Button
                   className="flex-1"
                   onClick={() => {
+                    const cobra = currentPendingSum > 0 && payMethod !== "none";
                     checkOut(
                       current.id,
-                      currentPendingSum > 0 && payMethod !== "none" ? payMethod : undefined,
+                      cobra ? payMethod : undefined,
                       userLabel,
                       actor,
+                      cobra && tip.amount > 0 ? tip : undefined,
                     );
                     close();
                   }}
