@@ -116,14 +116,16 @@ export interface RoomUsage {
   roomId: string;
   stays: number;
   revenue: number;
+  hours: number; // horas vendidas en el período (≈ estancias × bloque promedio)
 }
 
 /**
  * Uso por habitación en 90 días. Las Standard rotan más; la línea Black rota
  * menos pero con mayor ingreso por estancia. La 9 (en mantención) es la menos
- * vendida a propósito: da pie a conversación real en la demo.
+ * vendida a propósito: da pie a conversación real en la demo. Las horas vendidas
+ * se derivan de las estancias con un bloque promedio de ~5,4 h.
  */
-export const ROOM_USAGE_90D: RoomUsage[] = [
+const RAW_ROOM_USAGE: { roomId: string; stays: number; revenue: number }[] = [
   { roomId: "1", stays: 128, revenue: 4096000 },
   { roomId: "2", stays: 121, revenue: 3872000 },
   { roomId: "3", stays: 117, revenue: 3744000 },
@@ -145,6 +147,100 @@ export const ROOM_USAGE_90D: RoomUsage[] = [
   { roomId: "19", stays: 71, revenue: 2840000 },
   { roomId: "20", stays: 68, revenue: 2720000 },
   { roomId: "21", stays: 66, revenue: 2640000 },
+];
+
+// El bloque promedio por estancia varía un poco por id (determinístico) para que
+// las "horas vendidas" no se vean calcadas de las estancias.
+export const ROOM_USAGE_90D: RoomUsage[] = RAW_ROOM_USAGE.map((r) => ({
+  ...r,
+  hours: Math.round(r.stays * (5 + ((Number(r.roomId) * 7) % 9) / 10)),
+}));
+
+// ------------------------------------------------------------- Demanda por hora/día
+
+export interface HourDemand {
+  hour: number; // 0–23
+  label: string; // "14:00"
+  checkins: number; // ingresos promedio por día a esa hora (90 días)
+}
+
+/**
+ * Curva de concurrencia por hora (promedio diario, 90 días). Patrón de motel de
+ * paso: valle de madrugada/mañana, alza al mediodía y peak de tarde-noche.
+ */
+export const HOURLY_DEMAND: HourDemand[] = (() => {
+  // Pesos relativos por hora (0–23), forma típica de motel.
+  const weights = [
+    5, 4, 3, 2, 1, 1, 1, 2, 3, 4, 6, 8, 11, 13, 15, 17, 19, 22, 24, 23, 20, 16, 11, 7,
+  ];
+  return weights.map((w, h) => ({
+    hour: h,
+    label: `${String(h).padStart(2, "0")}:00`,
+    checkins: w,
+  }));
+})();
+
+export interface DayDemand {
+  day: string; // "Lun" … "Dom"
+  checkins: number; // ingresos promedio del día (90 días)
+  occupancyPct: number;
+}
+
+/** Demanda promedio por día de la semana (90 días). El finde manda. */
+export const WEEKDAY_DEMAND: DayDemand[] = [
+  { day: "Lun", checkins: 9, occupancyPct: 44 },
+  { day: "Mar", checkins: 8, occupancyPct: 41 },
+  { day: "Mié", checkins: 10, occupancyPct: 47 },
+  { day: "Jue", checkins: 12, occupancyPct: 52 },
+  { day: "Vie", checkins: 18, occupancyPct: 82 },
+  { day: "Sáb", checkins: 19, occupancyPct: 88 },
+  { day: "Dom", checkins: 13, occupancyPct: 66 },
+];
+
+// ------------------------------------------------------------------ Ventas del año
+
+export interface MonthSales {
+  mes: string; // "Ene" … "Dic"
+  total: number; // ventas del mes (CLP)
+  partial?: boolean; // mes en curso (parcial)
+}
+
+/**
+ * Ventas mensuales del año en curso (2026). Los meses recientes cuadran con la
+ * serie diaria; los anteriores son agregados de ejemplo con estacionalidad.
+ */
+export const YEAR_SALES: MonthSales[] = [
+  { mes: "Ene", total: 33800000 },
+  { mes: "Feb", total: 31200000 },
+  { mes: "Mar", total: 36400000 },
+  { mes: "Abr", total: ventasMesAgg("2026-04") },
+  { mes: "May", total: ventasMesAgg("2026-05") },
+  { mes: "Jun", total: ventasMesAgg("2026-06"), partial: true },
+];
+
+function ventasMesAgg(prefix: string): number {
+  return DAILY_HISTORY.filter((s) => s.date.startsWith(prefix)).reduce(
+    (sum, s) => sum + s.revenueRooms + s.revenueProducts + s.revenueShop,
+    0,
+  );
+}
+
+// ------------------------------------------------------------------ Clientes nuevos
+
+export interface WeeklyClients {
+  week: string;
+  nuevos: number;
+  recurrentes: number;
+}
+
+/** Clientes nuevos vs recurrentes por semana (últimas 6 semanas). */
+export const CLIENTS_6W: WeeklyClients[] = [
+  { week: "4 may", nuevos: 31, recurrentes: 58 },
+  { week: "11 may", nuevos: 28, recurrentes: 64 },
+  { week: "18 may", nuevos: 35, recurrentes: 71 },
+  { week: "25 may", nuevos: 33, recurrentes: 69 },
+  { week: "1 jun", nuevos: 38, recurrentes: 77 },
+  { week: "8 jun", nuevos: 34, recurrentes: 74 },
 ];
 
 // ------------------------------------------------------------------ Consumo y costos
