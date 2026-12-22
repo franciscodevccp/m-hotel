@@ -326,19 +326,23 @@ export function RoomBoard() {
 
               {!readOnly && current.status === "occupied" && (
                 <div className="space-y-3">
-                  <div className={cn("grid gap-2", currentPendingSum > 0 ? "grid-cols-3" : "grid-cols-2")}>
+                  {/* Con cobro pendiente, "Cobrar" va en su propia fila: tres botones
+                      en una sola no caben en el ancho del modal. */}
+                  <div className="grid gap-2">
                     {currentPendingSum > 0 && (
                       <Button onClick={() => setView("cobro")}>Cobrar</Button>
                     )}
-                    <Button
-                      variant={currentPendingSum > 0 ? "secondary" : "primary"}
-                      onClick={() => setView("checkout")}
-                    >
-                      Liberar habitación
-                    </Button>
-                    <Button variant="secondary" onClick={() => setView("move")}>
-                      Cambiar de pieza
-                    </Button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        variant={currentPendingSum > 0 ? "secondary" : "primary"}
+                        onClick={() => setView("checkout")}
+                      >
+                        Liberar habitación
+                      </Button>
+                      <Button variant="secondary" onClick={() => setView("move")}>
+                        Cambiar de pieza
+                      </Button>
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="kicker text-dim">Ampliar estadía</span>
