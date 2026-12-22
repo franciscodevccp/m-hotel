@@ -1,21 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { COURTESY_MENU, openingPackFor, type CourtesyItem } from "@/data/courtesies";
-import { GuestRecognition } from "@/components/admin/GuestRecognition";
-import { IdScanModal } from "@/components/admin/IdScanModal";
 import { TipInput, type TipValue } from "@/components/admin/TipInput";
-import { ProductThumb } from "@/components/ui/ProductThumb";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { ImagePlaceholder } from "@/components/ui/ImagePlaceholder";
 import { Modal } from "@/components/ui/Modal";
 import { Select } from "@/components/ui/Select";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
-import { DAY_LABELS, DURATION_LABELS, formatCLP, formatDateTime, formatTime } from "@/lib/format";
-import { exampleIdentity } from "@/lib/idScan";
+import { DAY_LABELS, DURATION_LABELS, formatCLP, formatTime } from "@/lib/format";
 import { DURATIONS, getCategory, isBlackLine, priceFor } from "@/lib/pricing";
-import { comandaHtml, comprobanteHtml, printTicket, type TicketLine } from "@/lib/printTicket";
 import { formatRut } from "@/lib/rut";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
@@ -25,9 +19,6 @@ import { RoomCell } from "./RoomCell";
 import { ROOM_STATUS, ROOM_STATUS_ORDER } from "./roomStatus";
 
 type View = "main" | "checkin" | "cobro" | "checkout" | "move";
-
-const POPUP_BLOCKED =
-  "El navegador bloqueó la ventana de impresión. Permite ventanas emergentes y vuelve a intentarlo.";
 
 function todayDayType(): DayType {
   const day = new Date().getDay();
@@ -51,32 +42,21 @@ const PAY_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "transfer", label: "Transferencia" },
 ];
 
-
-/** Lista "1× Papel higiénico · 2× Alkas · …" del paquete de ingreso de una categoría. */
-function openingPackLabel(items: CourtesyItem[]): string {
-  return items.map((c) => `${c.quantity}× ${c.label}`).join(" · ");
-}
-
 export function RoomBoard() {
   const {
     rooms,
-    blacklist,
     charges,
     cleaningLog,
-    products,
     setRoomStatus,
     checkIn,
     checkOut,
     moveRoom,
     extendStay,
-    logCourtesy,
-    removeCourtesy,
-    setCourtesyQuantity,
     payCharge,
   } = useAppStore();
   const { user, readOnly } = useSession();
   const actor = user ? { name: user.name, role: user.role } : undefined;
-  const [courtesyMsg, setCourtesyMsg] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<View>("main");
@@ -88,7 +68,6 @@ export function RoomBoard() {
   const [duration, setDuration] = useState<Duration | null>(null);
   const [guestName, setGuestName] = useState("");
   const [guestRut, setGuestRut] = useState("");
-  const [scanOpen, setScanOpen] = useState(false);
   const [payMethod, setPayMethod] = useState<PaymentMethod | "none">("cash");
   const [moveTarget, setMoveTarget] = useState("");
 
@@ -101,11 +80,6 @@ export function RoomBoard() {
 
   const current = selectedId ? (rooms.find((r) => r.id === selectedId) ?? null) : null;
   const userLabel = user ? `${user.roleLabel} · ${user.name}` : undefined;
-  // Con la pieza ocupada, el modal crece y las cortesías quedan a la vista al costado.
-  const courtesySidebar = Boolean(current && current.status === "occupied" && !readOnly);
-
-  // El reconocimiento automático del cliente (lista negra, frecuente/VIP o
-  // cualquier antecedente) vive en <GuestRecognition>, que se alimenta del RUT.
 
   // Monto por cobrar por habitación (alimenta la marca "Por cobrar" y las alertas).
   const pendingByRoom = new Map<string, number>();
@@ -170,83 +144,10 @@ export function RoomBoard() {
     setDuration(null);
     setGuestName("");
     setGuestRut("");
-    setScanOpen(false);
     setPayMethod("cash");
     setTip({ amount: 0, method: "cash" });
     setMoveTarget("");
-    setCourtesyMsg(null);
-  }
-
-  /**
-   * Comanda de la pieza para servicio: cortesías a preparar, valor de la
-   * habitación y total a cobrar en la entrega. Se imprime a demanda con el
-   * botón del listado (no por cada toque), cuando ya está todo cargado.
-   */
-  function printRoomComanda(room: Room) {
-    const pendingSum = charges
-      .filter((c) => c.roomId === room.id && c.status === "pendiente")
-      .reduce((s, c) => s + c.amount, 0);
-    const lines: TicketLine[] = (room.courtesies ?? [])
-      .filter((c) => !c.opening)
-      .map((c) => ({ qty: c.quantity, name: c.label, amount: null }));
-    if (room.stay) {
-      lines.push(
-        pendingSum > 0
-          ? { qty: 1, name: `Habitación · bloque ${room.stay.duration} h (pendiente)`, amount: pendingSum }
-          : { qty: 1, name: `Habitación · bloque ${room.stay.duration} h`, amount: null, tag: "Pagada" },
-      );
-    }
-    return printTicket(
-      comandaHtml({
-        banner: "CORTESÍAS DE LA PIEZA",
-        room: `Habitación ${room.number}`,
-        at: formatDateTime(new Date()),
-        user: userLabel ?? "Recepción",
-        lines,
-        total: pendingSum,
-        footer:
-          pendingSum > 0
-            ? "Preparar y llevar. Cobrar el total al entregar en la pieza."
-            : "Preparar y llevar. Habitación pagada: nada por cobrar.",
-      }),
-      "Comanda de cortesías",
-    );
-  }
-
-  function quickCourtesy(room: Room, item: CourtesyItem) {
-    logCourtesy(room.id, item.productId, item.quantity, actor, item.label);
-    // El aviso refleja el acumulado: tocar de nuevo suma, no reemplaza. La
-    // comanda se imprime una sola vez, con el botón, cuando ya está todo cargado.
-    const previous = (room.courtesies ?? [])
-      .filter((c) => !c.opening && c.productId === item.productId)
-      .reduce((s, c) => s + c.quantity, 0);
-    const count =
-      (room.courtesies ?? []).filter((c) => !c.opening && c.productId !== item.productId).length + 1;
-    setCourtesyMsg(
-      `Registrada: ${previous + item.quantity}× ${item.label} · ${count} cortesía${count === 1 ? "" : "s"} pedida${count === 1 ? "" : "s"} en la pieza`,
-    );
-  }
-
-  /** Imprime el comprobante de cobro (boucher) de la habitación. */
-  function printRoomComprobante(room: Room, paid: number, method: PaymentMethod, tipAmount: number) {
-    const pending = charges.filter((c) => c.roomId === room.id && c.status === "pendiente");
-    const category = getCategory(room.categoryId);
-    return printTicket(
-      comprobanteHtml({
-        folio: room.id.padStart(6, "0"),
-        room: `Habitación ${room.number}`,
-        at: formatDateTime(new Date()),
-        user: userLabel ?? "Recepción",
-        guestId: room.stay?.guestRut,
-        concept: room.stay ? `${category.name} · Bloque ${room.stay.duration} h` : category.name,
-        lines: pending.map((c) => ({ qty: 1, name: c.concept, amount: c.amount })),
-        total: paid,
-        method: PAY_METHODS.find((m) => m.value === method)?.label ?? method,
-        tip: tipAmount > 0 ? tipAmount : undefined,
-        received: method === "cash" ? paid + tipAmount : undefined,
-      }),
-      "Comprobante de cobro",
-    );
+    setNotice(null);
   }
 
   /** Cobra todos los tickets pendientes de la pieza sin liberarla. */
@@ -258,21 +159,11 @@ export function RoomBoard() {
     pending.forEach((c, i) =>
       payCharge(c.id, method, userLabel, actor, i === 0 && tip.amount > 0 ? tip : undefined),
     );
-    // Sale el boucher de cobro para el huésped (con IVA, ticket y datos del recinto).
-    const printed = printRoomComprobante(room, paid, method, tipAmount);
-    setCourtesyMsg(
-      `Cobro registrado (${PAY_METHODS.find((m) => m.value === method)?.label.toLowerCase()})${tipAmount > 0 ? ` + propina ${formatCLP(tipAmount)}` : ""}. La habitación sigue ocupada.${printed ? "" : ` ${POPUP_BLOCKED}`}`,
+    setNotice(
+      `Cobro de ${formatCLP(paid)} registrado (${PAY_METHODS.find((m) => m.value === method)?.label.toLowerCase()})${tipAmount > 0 ? ` + propina ${formatCLP(tipAmount)}` : ""}. La habitación sigue ocupada.`,
     );
     setTip({ amount: 0, method: "cash" });
     setView("main");
-  }
-
-  /** Respaldo del lector: rellena con una identidad de ejemplo (demo sin carnet). */
-  function fillExampleId(roomNumber: number) {
-    const identity = exampleIdentity(roomNumber);
-    setGuestName(identity.name);
-    setGuestRut(identity.rut);
-    setScanOpen(false);
   }
 
   function close() {
@@ -355,11 +246,9 @@ export function RoomBoard() {
           title={`Habitación ${current.number}`}
           subtitle={getCategory(current.categoryId).name}
           onClose={close}
-          wide={view === "main" && courtesySidebar}
         >
           {/* ---- Vista principal ---- */}
           {view === "main" && (
-            <div className={cn(courtesySidebar && "sm:grid sm:grid-cols-[1fr_280px] sm:gap-7")}>
             <div className="space-y-5">
               {/* Foto de referencia de la pieza (pendiente de producción) */}
               <ImagePlaceholder
@@ -433,75 +322,7 @@ export function RoomBoard() {
                 </Button>
               )}
 
-              {/* Cortesías cargadas: listado completo de la ocupación, editable */}
-              {current.status === "occupied" && (current.courtesies?.length ?? 0) > 0 && (
-                <div>
-                  <div className="flex items-center justify-between gap-4">
-                    <p className="kicker text-dim">Cortesías cargadas</p>
-                    {!readOnly && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!printRoomComanda(current)) setCourtesyMsg(POPUP_BLOCKED);
-                        }}
-                        className="text-xs uppercase tracking-[0.14em] text-dim transition-colors hover:text-gold"
-                      >
-                        Imprimir comanda
-                      </button>
-                    )}
-                  </div>
-                  <ul className="mt-2 divide-y divide-line border border-line bg-surface/40">
-                    {(current.courtesies ?? []).map((c) => (
-                      <li key={c.id} className="flex items-center gap-2 px-3 py-2">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm text-cream">
-                            <span className="tnum text-gold">{c.quantity}×</span> {c.label}
-                          </p>
-                          <p className="text-xs text-dim">
-                            {c.opening ? "Paquete de ingreso" : "Cortesía"} ·{" "}
-                            {formatTime(new Date(c.at))}
-                          </p>
-                        </div>
-                        {!readOnly && (
-                          <div className="flex shrink-0 items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setCourtesyQuantity(current.id, c.id, c.quantity - 1, actor)}
-                              disabled={c.quantity <= 1}
-                              aria-label={`Quitar una unidad de ${c.label}`}
-                              className="flex size-8 items-center justify-center border border-line text-base text-muted transition-colors hover:border-gold/70 hover:text-gold disabled:pointer-events-none disabled:opacity-30"
-                            >
-                              −
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setCourtesyQuantity(current.id, c.id, c.quantity + 1, actor)}
-                              aria-label={`Agregar una unidad de ${c.label}`}
-                              className="flex size-8 items-center justify-center border border-line text-base text-muted transition-colors hover:border-gold/70 hover:text-gold"
-                            >
-                              +
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                removeCourtesy(current.id, c.id, actor);
-                                setCourtesyMsg(`Anulada: ${c.quantity}× ${c.label}. Stock repuesto.`);
-                              }}
-                              aria-label={`Anular ${c.label}`}
-                              className="ml-1 flex size-8 items-center justify-center border border-line text-base text-dim transition-colors hover:border-busy/60 hover:text-busy"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="mt-1.5 text-xs leading-relaxed text-dim">
-                    Anular repone el stock; toda corrección queda en auditoría.
-                  </p>
-                </div>
-              )}
+              {notice && <p className="text-xs leading-relaxed text-ok">{notice}</p>}
 
               {!readOnly && current.status === "occupied" && (
                 <div className="space-y-3">
@@ -584,47 +405,6 @@ export function RoomBoard() {
                 </div>
               )}
             </div>
-
-            {/* Cortesías de un toque: todo el menú a la vista, sin cobro y con rastro */}
-            {courtesySidebar && (
-              <aside className="mt-6 border-t border-line pt-5 sm:mt-0 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
-                <p className="kicker text-gold">Cortesías · un toque</p>
-                <p className={cn("mt-2 min-h-4 text-xs", courtesyMsg ? "text-ok" : "text-dim")}>
-                  {courtesyMsg ??
-                    "Quedan registradas al toque, sin cobro. Cuando esté todo cargado, imprime la comanda desde el listado."}
-                </p>
-                <div className="mt-3 space-y-4">
-                  {COURTESY_MENU.map((group) => (
-                    <div key={group.label}>
-                      <p className="kicker text-dim">{group.label}</p>
-                      <div className="mt-2 grid grid-cols-2 gap-1.5">
-                        {group.items.map((item) => {
-                          const product = products.find((p) => p.id === item.productId);
-                          return (
-                            <button
-                              key={item.productId}
-                              type="button"
-                              onClick={() => quickCourtesy(current, item)}
-                              className="flex items-center gap-2 border border-line px-2 py-2 text-left text-xs text-muted transition-colors hover:border-gold/70 hover:text-gold"
-                            >
-                              <ProductThumb
-                                product={product ?? { name: item.label, image: null, category: "carta" }}
-                                size="sm"
-                              />
-                              <span className="min-w-0 flex-1 leading-tight">
-                                {item.label}
-                                {item.quantity > 1 ? ` ×${item.quantity}` : ""}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </aside>
-            )}
-            </div>
           )}
 
           {/* ---- Check-in ---- */}
@@ -658,16 +438,7 @@ export function RoomBoard() {
                 })}
               </div>
               <div>
-                <div className="flex items-center justify-between">
-                  <span className="kicker text-dim">Registro del huésped (opcional)</span>
-                  <button
-                    type="button"
-                    onClick={() => setScanOpen(true)}
-                    className="border border-line px-3 py-1.5 text-xs uppercase tracking-[0.12em] text-muted transition-colors hover:border-gold/70 hover:text-gold"
-                  >
-                    Escanear cédula
-                  </button>
-                </div>
+                <span className="kicker text-dim">Registro del huésped (opcional)</span>
                 <div className="mt-2 grid grid-cols-[1.4fr_1fr] gap-2">
                   <input
                     id="guest"
@@ -688,16 +459,8 @@ export function RoomBoard() {
                   />
                 </div>
                 <p className="mt-2 text-xs leading-relaxed text-dim">
-                  El escáner lee el código de la cédula y completa nombre y RUT en un paso. No
-                  se almacenan imágenes del documento.
-                </p>
-                {/* Reconocimiento automático del cliente por RUT (lista negra,
-                    frecuente/VIP o cualquier antecedente del historial). */}
-                <GuestRecognition rut={guestRut} blacklist={blacklist} className="mt-3" />
-                <p className="mt-2 text-xs leading-relaxed text-dim">
-                  Al confirmar se descuenta solo el paquete de ingreso de la categoría (
-                  {openingPackLabel(openingPackFor(current.categoryId))}) y se genera el ticket
-                  de cobro: la camarera cobra el bloque en la pieza.
+                  Al confirmar se genera el ticket de cobro del bloque, que queda pendiente en
+                  la habitación hasta registrar el pago.
                 </p>
               </div>
               <div className="flex gap-3">
@@ -944,18 +707,6 @@ export function RoomBoard() {
               );
             })()}
         </Modal>
-      )}
-
-      {current && scanOpen && (
-        <IdScanModal
-          onResult={({ name, rut }) => {
-            if (name) setGuestName(name);
-            if (rut) setGuestRut(rut);
-            setScanOpen(false);
-          }}
-          onSimulate={() => fillExampleId(current.number)}
-          onClose={() => setScanOpen(false)}
-        />
       )}
     </>
   );

@@ -12,25 +12,15 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ROOM_STATUS, ROOM_STATUS_ORDER } from "@/components/admin/roomStatus";
 import { formatCLP } from "@/lib/format";
-import { ingresosPorCategoria, topProductos, ventasPorCanal } from "@/lib/reports";
+import { ingresosPorCategoria, topProductos } from "@/lib/reports";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
-import type { RoomStatus } from "@/types";
 
 const GOLD = "#c9a24a";
 const WINE = "#7a2233";
 const AXIS = "#a79f97"; // texto de ejes y tooltips legible (token muted)
 const GRID = "rgba(244, 241, 236, 0.08)";
-
-// Colores de estado (mismos matices que el tablero) para los gráficos.
-const STATUS_HEX: Record<RoomStatus, string> = {
-  available: "#7da465",
-  occupied: "#6c94b8",
-  cleaning: "#c9a24a",
-  maintenance: "#9f9786",
-};
 
 const tooltipStyle = {
   background: "#211c26",
@@ -68,37 +58,22 @@ function ChartCard({ title, hint, children }: { title: string; hint: string; chi
 }
 
 export default function ReportesPage() {
-  const { reservations, transactions, movements, products, rooms, shift } = useAppStore();
+  const { reservations, movements, products } = useAppStore();
   const { user } = useSession();
 
   const ingresosCat = useMemo(() => ingresosPorCategoria(reservations), [reservations]);
-  // Por ahora los reportes de productos consideran solo la carta (room service).
+  // El ranking de productos considera los de room service.
   const cartaProducts = useMemo(() => products.filter((p) => p.category === "carta"), [products]);
-  const canales = useMemo(
-    () => ventasPorCanal(transactions, movements, cartaProducts),
-    [transactions, movements, cartaProducts],
-  );
   const top = useMemo(() => topProductos(movements, cartaProducts, 5), [movements, cartaProducts]);
-  const ocupacion = useMemo(
-    () =>
-      ROOM_STATUS_ORDER.map((status) => ({
-        estado: ROOM_STATUS[status].label,
-        n: rooms.filter((r) => r.status === status).length,
-        status,
-      })),
-    [rooms],
-  );
-  // Reportes = lo que pasa AHORA (turno en vivo); Gerencia = tendencias históricas.
 
-  // Reportes es material de Administración y del Dueño (solo lectura).
+  // Lo más vendido es material de Administración y del Dueño (solo lectura).
   if (user && user.role !== "admin" && user.role !== "dueno") {
     return (
       <div className="mx-auto max-w-md py-16 text-center">
-        <span className="kicker text-gold">Reportes</span>
+        <span className="kicker text-gold">Lo más vendido</span>
         <h1 className="mt-3 font-display text-3xl text-cream">Sección de Administración</h1>
         <p className="mt-3 text-sm leading-relaxed text-muted">
-          Los reportes de ocupación e ingresos están disponibles solo para el perfil de
-          administración. Tu sesión es de recepción.
+          El ranking de lo más vendido está disponible solo para el perfil de administración.
         </p>
         <Link
           href="/admin"
@@ -114,29 +89,11 @@ export default function ReportesPage() {
     <div className="mx-auto max-w-5xl">
       <div className="mb-8">
         <span className="kicker text-gold">Reportes</span>
-        <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Reportes y gráficas</h1>
+        <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Lo más vendido</h1>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-          Derivados de la operación en vivo: se mueven con cada reserva, pago y venta de producto.
+          Ranking de categorías de habitación y de productos, derivado de la operación en vivo:
+          se mueve con cada reserva y cada venta.
         </p>
-      </div>
-
-      {/* Propinas del turno (control de caja: no son ingreso del motel) */}
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="border border-line bg-surface/40 p-4">
-          <p className="kicker text-dim">Propinas en efectivo</p>
-          <p className="tnum mt-2 font-display text-2xl text-cream">{formatCLP(shift.tipsCash)}</p>
-        </div>
-        <div className="border border-line bg-surface/40 p-4">
-          <p className="kicker text-dim">Propinas con tarjeta</p>
-          <p className="tnum mt-2 font-display text-2xl text-cream">{formatCLP(shift.tipsCard)}</p>
-        </div>
-        <div className="col-span-2 border border-line bg-surface/40 p-4 sm:col-span-1">
-          <p className="kicker text-dim">Propinas del turno</p>
-          <p className="tnum mt-2 font-display text-2xl text-gold">
-            {formatCLP(shift.tipsCash + shift.tipsCard)}
-          </p>
-          <p className="mt-1 text-xs text-dim">{shift.tips?.length ?? 0} registradas</p>
-        </div>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -155,20 +112,6 @@ export default function ReportesPage() {
                 <Cell key={entry.cat} fill={entry.black ? WINE : GOLD} />
               ))}
             </Bar>
-          </BarChart>
-        </ChartCard>
-
-        <ChartCard title="Ventas por canal" hint="Hospedaje, tienda física y tienda online">
-          <BarChart data={canales} margin={{ top: 4, right: 8, left: 8, bottom: 0 }}>
-            <CartesianGrid stroke={GRID} vertical={false} />
-            <XAxis dataKey="canal" stroke={AXIS} tickLine={false} axisLine={false} fontSize={12} />
-            <YAxis hide />
-            <Tooltip
-              cursor={{ fill: "rgba(244, 241, 236, 0.04)" }}
-              contentStyle={tooltipStyle} itemStyle={tooltipText} labelStyle={tooltipText}
-              formatter={(value) => [formatCLP(Number(value)), "Ingresos"]}
-            />
-            <Bar dataKey="monto" fill={GOLD} radius={[2, 2, 0, 0]} maxBarSize={48} />
           </BarChart>
         </ChartCard>
 
@@ -202,24 +145,6 @@ export default function ReportesPage() {
               <Bar dataKey="monto" fill={GOLD} radius={[0, 2, 2, 0]} maxBarSize={18} />
             </BarChart>
           )}
-        </ChartCard>
-
-        <ChartCard title="Ocupación por estado" hint="Situación actual de las 21 habitaciones">
-          <BarChart data={ocupacion} margin={{ top: 4, right: 8, left: 8, bottom: 0 }}>
-            <CartesianGrid stroke={GRID} vertical={false} />
-            <XAxis dataKey="estado" stroke={AXIS} tickLine={false} axisLine={false} fontSize={11} />
-            <YAxis hide allowDecimals={false} />
-            <Tooltip
-              cursor={{ fill: "rgba(244, 241, 236, 0.04)" }}
-              contentStyle={tooltipStyle} itemStyle={tooltipText} labelStyle={tooltipText}
-              formatter={(value) => [`${value} habitaciones`, "Cantidad"]}
-            />
-            <Bar dataKey="n" radius={[2, 2, 0, 0]} maxBarSize={40}>
-              {ocupacion.map((entry) => (
-                <Cell key={entry.status} fill={STATUS_HEX[entry.status]} />
-              ))}
-            </Bar>
-          </BarChart>
         </ChartCard>
       </div>
     </div>

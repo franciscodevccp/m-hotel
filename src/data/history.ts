@@ -220,7 +220,7 @@ export const YEAR_SALES: MonthSales[] = [
 
 function ventasMesAgg(prefix: string): number {
   return DAILY_HISTORY.filter((s) => s.date.startsWith(prefix)).reduce(
-    (sum, s) => sum + s.revenueRooms + s.revenueProducts + s.revenueShop,
+    (sum, s) => sum + s.revenueRooms + s.revenueProducts,
     0,
   );
 }

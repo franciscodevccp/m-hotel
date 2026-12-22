@@ -4,9 +4,9 @@ import type { CleaningLogEntry, Guest, PaymentMethod, Product, Shift, Transactio
 // Selectores puros del panel gerencial. Trabajan sobre los agregados de
 // src/data/history.ts; en producción se derivan de la base de datos real.
 
-/** Venta total de un día: hospedaje + productos + tienda online. */
+/** Venta total de un día: hospedaje + productos (recepción y room service). */
 export function ventaDia(stat: DailyStat): number {
-  return stat.revenueRooms + stat.revenueProducts + stat.revenueShop;
+  return stat.revenueRooms + stat.revenueProducts;
 }
 
 /** Ventas del último día de la serie (el "hoy" de la demo). */

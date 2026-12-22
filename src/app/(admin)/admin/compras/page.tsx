@@ -391,7 +391,10 @@ export default function ComprasPage() {
                   id="np-cat"
                   value={npCategory}
                   onValueChange={setNpCategory}
-                  options={productCategories.map((c) => ({ value: c, label: c }))}
+                  options={productCategories.map((c) => ({
+                    value: c,
+                    label: c === "Sexshop" ? "Boutique" : c,
+                  }))}
                 />
               )}
             </div>

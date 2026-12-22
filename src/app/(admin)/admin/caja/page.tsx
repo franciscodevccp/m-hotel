@@ -1,42 +1,26 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { CashTable } from "@/components/admin/CashTable";
-import { CorteTicket } from "@/components/admin/CorteTicket";
 import { ShiftSummary } from "@/components/admin/ShiftSummary";
 import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { Select } from "@/components/ui/Select";
-import { ingresosTotales, shiftItems, utilidadTurno } from "@/lib/cash";
+import { ingresosTotales, utilidadTurno } from "@/lib/cash";
 import { formatCLP } from "@/lib/format";
 import { makeId } from "@/lib/id";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import type {
-  Expense,
-  ExpenseCategory,
-  PaymentMethod,
-  Product,
-  Shift,
-  Transaction,
-} from "@/types";
+import type { PaymentMethod, Product, Shift, Transaction } from "@/types";
 
 const METHODS: { value: PaymentMethod; label: string }[] = [
   { value: "cash", label: "Efectivo" },
   { value: "debit", label: "Tarjeta débito" },
   { value: "credit", label: "Tarjeta crédito" },
   { value: "transfer", label: "Transferencia" },
-];
-
-const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
-  { value: "insumos", label: "Insumos" },
-  { value: "mantencion", label: "Mantención" },
-  { value: "sueldos", label: "Sueldos" },
-  { value: "servicios", label: "Servicios" },
-  { value: "otro", label: "Otro" },
 ];
 
 const fieldClass =
@@ -51,15 +35,7 @@ function Row({ label, value, accent }: { label: string; value: string; accent?: 
   );
 }
 
-type ModalKind =
-  | "payment"
-  | "sale"
-  | "expense"
-  | "interno"
-  | "print"
-  | "cuadratura"
-  | "close"
-  | null;
+type ModalKind = "payment" | "sale" | "close" | null;
 
 export default function CajaPage() {
   const {
@@ -67,13 +43,8 @@ export default function CajaPage() {
     transactions,
     shift,
     products,
-    movements,
-    cuadraturas,
     addTransaction,
-    addExpense,
     sellProduct,
-    registerInternalConsumption,
-    logCuadratura,
     closeShift,
   } = useAppStore();
   const { user } = useSession();
@@ -81,12 +52,6 @@ export default function CajaPage() {
 
   const userLabel = user ? `${user.roleLabel} · ${user.name}` : shift.user;
   const actor = user ? { name: user.name, role: user.role } : undefined;
-  // El corte itemiza TODO lo vendido en el turno: carta y sexshop entran al mismo
-  // inventario y al mismo corte (registro único multicanal).
-  const items = useMemo(
-    () => shiftItems(movements, products, shift.id),
-    [movements, products, shift.id],
-  );
 
   // --- Registrar pago ---
   const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
@@ -125,29 +90,6 @@ export default function CajaPage() {
 
   const [saleTip, setSaleTip] = useState<TipValue>({ amount: 0, method: "cash" });
 
-  // --- Consumo interno (jefatura/trabajadores: baja inventario, no entra a caja) ---
-  const consumable = products.filter(
-    (p) => p.active && (p.category === "carta" || p.channels.includes("room_service") || p.channels.includes("presencial")),
-  );
-  const [consumoProductId, setConsumoProductId] = useState(consumable[0]?.id ?? "");
-  const [consumoQty, setConsumoQty] = useState(1);
-  const [responsable, setResponsable] = useState("");
-  const consumoProduct = products.find((p) => p.id === consumoProductId);
-  const consumoValid = Boolean(consumoProduct) && consumoQty > 0 && responsable.trim().length > 1;
-
-  function registerConsumo(e: React.FormEvent) {
-    e.preventDefault();
-    if (!consumoProduct || !consumoValid) return;
-    registerInternalConsumption(
-      [{ productId: consumoProduct.id, quantity: consumoQty }],
-      responsable.trim(),
-      actor,
-    );
-    setConsumoQty(1);
-    setResponsable("");
-    setModal(null);
-  }
-
   function registerSale(e: React.FormEvent) {
     e.preventDefault();
     if (!saleProduct || saleQty <= 0) return;
@@ -165,38 +107,14 @@ export default function CajaPage() {
     setModal(null);
   }
 
-  // --- Registrar gasto ---
-  const [concept, setConcept] = useState("");
-  const [expenseCat, setExpenseCat] = useState<ExpenseCategory>("insumos");
-  const [expenseAmount, setExpenseAmount] = useState(0);
-  const expenseValid = concept.trim().length > 1 && expenseAmount > 0;
-
-  function registerExpense(e: React.FormEvent) {
-    e.preventDefault();
-    if (!expenseValid) return;
-    const expense: Expense = {
-      id: makeId("g"),
-      concept: concept.trim(),
-      amount: expenseAmount,
-      category: expenseCat,
-      at: new Date().toISOString(),
-      user: userLabel,
-    };
-    addExpense(expense, actor);
-    setConcept("");
-    setExpenseAmount(0);
-    setExpenseCat("insumos");
-    setModal(null);
-  }
-
   return (
     <div className="mx-auto max-w-5xl">
       <div className="mb-8">
         <span className="kicker text-gold">Caja</span>
         <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Caja y turnos</h1>
         <p className="mt-2 text-sm text-muted">
-          Registra pagos, ventas de productos y gastos. El corte cuadra solo: cada movimiento queda
-          con su hora y responsable.
+          Registra pagos y ventas de productos. El corte cuadra solo: cada movimiento queda con
+          su hora y responsable.
         </p>
       </div>
 
@@ -234,44 +152,6 @@ export default function CajaPage() {
             </div>
           )}
 
-          {/* Cuadraturas parciales del turno */}
-          {cuadraturas.length > 0 && (
-            <div className="border border-line bg-surface/40">
-              <div className="border-b border-line px-5 py-3">
-                <span className="kicker text-dim">Cuadraturas del turno</span>
-              </div>
-              <ul className="divide-y divide-line">
-                {cuadraturas.map((c) => {
-                  const diff =
-                    c.counted.cash -
-                    c.expected.cash +
-                    (c.counted.debit - c.expected.debit) +
-                    (c.counted.credit - c.expected.credit) +
-                    (c.counted.transfer - c.expected.transfer);
-                  return (
-                    <li key={c.id} className="flex items-baseline justify-between gap-4 px-5 py-3">
-                      <span className="text-sm text-muted">
-                        {new Date(c.at).toLocaleTimeString("es-CL", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}{" "}
-                        · {c.user}
-                      </span>
-                      <span
-                        className={cn(
-                          "tnum text-sm",
-                          diff < 0 ? "text-busy" : diff > 0 ? "text-gold" : "text-ok",
-                        )}
-                      >
-                        {diff === 0 ? "Cuadrada" : formatCLP(diff)}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <Button className="w-full" onClick={() => setModal("payment")}>
@@ -280,20 +160,8 @@ export default function CajaPage() {
               <Button variant="secondary" className="w-full" onClick={() => setModal("sale")}>
                 Registrar venta
               </Button>
-              <Button variant="secondary" className="w-full" onClick={() => setModal("expense")}>
-                Registrar gasto
-              </Button>
-              <Button variant="secondary" className="w-full" onClick={() => setModal("interno")}>
-                Consumo interno
-              </Button>
-              <Button variant="secondary" className="w-full" onClick={() => setModal("print")}>
-                Imprimir corte
-              </Button>
             </div>
-            <div className="grid grid-cols-2 gap-3 border-t border-line pt-4">
-              <Button variant="secondary" className="w-full" onClick={() => setModal("cuadratura")}>
-                Cuadratura parcial
-              </Button>
+            <div className="border-t border-line pt-4">
               <Button variant="ghost" className="w-full" onClick={() => setModal("close")}>
                 Cerrar turno
               </Button>
@@ -433,150 +301,6 @@ export default function CajaPage() {
         </Modal>
       )}
 
-      {/* Registrar gasto */}
-      {modal === "expense" && (
-        <Modal title="Registrar gasto" subtitle="Gasto del turno" onClose={() => setModal(null)}>
-          <form onSubmit={registerExpense} className="space-y-5">
-            <div>
-              <label className="kicker text-dim" htmlFor="concept">
-                Concepto
-              </label>
-              <input
-                id="concept"
-                value={concept}
-                onChange={(e) => setConcept(e.target.value)}
-                placeholder="Compra de insumos de limpieza"
-                className={fieldClass}
-              />
-            </div>
-
-            <div>
-              <label className="kicker text-dim" htmlFor="expense-cat">
-                Categoría
-              </label>
-              <Select
-                id="expense-cat"
-                value={expenseCat}
-                onValueChange={(v) => setExpenseCat(v as ExpenseCategory)}
-                options={EXPENSE_CATEGORIES.map((c) => ({ value: c.value, label: c.label }))}
-              />
-            </div>
-
-            <div>
-              <label className="kicker text-dim" htmlFor="expense-amount">
-                Monto
-              </label>
-              <MoneyInput
-                id="expense-amount"
-                value={expenseAmount}
-                onValueChange={setExpenseAmount}
-                placeholder="12.000"
-                className={fieldClass}
-              />
-            </div>
-
-            <p className="text-xs leading-relaxed text-dim">
-              Sube los gastos del turno y baja la utilidad del corte.
-            </p>
-
-            <Button type="submit" className="w-full" disabled={!expenseValid}>
-              Guardar gasto
-            </Button>
-          </form>
-        </Modal>
-      )}
-
-      {/* Consumo interno: jefatura/trabajadores. Baja inventario, NO entra a caja. */}
-      {modal === "interno" && (
-        <Modal
-          title="Consumo interno"
-          subtitle="Jefatura / trabajadores"
-          onClose={() => setModal(null)}
-        >
-          <form onSubmit={registerConsumo} className="space-y-5">
-            <div>
-              <label className="kicker text-dim" htmlFor="consumo-product">
-                Producto
-              </label>
-              <Select
-                id="consumo-product"
-                value={consumoProductId}
-                onValueChange={setConsumoProductId}
-                options={consumable.map((p) => ({
-                  value: p.id,
-                  label: `${p.name}${p.stock <= 0 ? " (sin saldo)" : ` · ${p.stock} en stock`}`,
-                }))}
-              />
-            </div>
-
-            <div>
-              <span className="kicker text-dim">Cantidad</span>
-              <div className="mt-2 flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setConsumoQty((q) => Math.max(1, q - 1))}
-                  className="size-11 border border-line text-lg text-cream transition-colors hover:border-gold/70"
-                >
-                  −
-                </button>
-                <span className="tnum w-12 text-center text-lg text-cream">{consumoQty}</span>
-                <button
-                  type="button"
-                  onClick={() => setConsumoQty((q) => q + 1)}
-                  className="size-11 border border-line text-lg text-cream transition-colors hover:border-gold/70"
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="kicker text-dim" htmlFor="consumo-resp">
-                Responsable
-              </label>
-              <input
-                id="consumo-resp"
-                value={responsable}
-                onChange={(e) => setResponsable(e.target.value)}
-                placeholder="Quién consume (jefatura / nombre del trabajador)"
-                className={fieldClass}
-              />
-            </div>
-
-            <p className="text-xs leading-relaxed text-dim">
-              Descuenta del inventario y queda en auditoría con el responsable. No es una venta:
-              no entra a la caja ni al corte del turno.
-            </p>
-
-            <Button type="submit" className="w-full" disabled={!consumoValid}>
-              Registrar consumo interno
-            </Button>
-          </form>
-        </Modal>
-      )}
-
-      {/* Imprimir corte */}
-      {modal === "print" && (
-        <Modal title="Imprimir corte" subtitle={`Folio ${shift.folio}`} onClose={() => setModal(null)}>
-          <CorteTicket shift={shift} items={items} />
-          <p className="mt-4 text-center text-xs text-dim">
-            Vista para imprimir o compartir. En producción se descarga o se envía por correo.
-          </p>
-        </Modal>
-      )}
-
-      {/* Cuadratura parcial: arqueo intermedio sin cerrar el turno */}
-      {modal === "cuadratura" && (
-        <CuadraturaModal
-          shift={shift}
-          onClose={() => setModal(null)}
-          onConfirm={(counted) => {
-            logCuadratura(counted, userLabel, actor);
-            setModal(null);
-          }}
-        />
-      )}
-
       {/* Cerrar turno: arqueo de caja */}
       {modal === "close" && (
         <CloseShiftModal
@@ -588,69 +312,6 @@ export default function CajaPage() {
         />
       )}
     </div>
-  );
-}
-
-function CuadraturaModal({
-  shift,
-  onClose,
-  onConfirm,
-}: {
-  shift: Shift;
-  onClose: () => void;
-  onConfirm: (counted: Record<PaymentMethod, number>) => void;
-}) {
-  // Mismo arqueo del cierre, pero sin cerrar: deja la cuadratura registrada.
-  const [counted, setCounted] = useState<Record<PaymentMethod, number>>({
-    cash: shift.cash.expected,
-    debit: shift.debit.expected,
-    credit: shift.credit.expected,
-    transfer: shift.transfer.expected,
-  });
-
-  const FIELDS: { key: PaymentMethod; label: string }[] = [
-    { key: "cash", label: "Efectivo contado" },
-    { key: "debit", label: "Comprobantes débito" },
-    { key: "credit", label: "Comprobantes crédito" },
-    { key: "transfer", label: "Transferencias verificadas" },
-  ];
-  const expected: Record<PaymentMethod, number> = {
-    cash: shift.cash.expected,
-    debit: shift.debit.expected,
-    credit: shift.credit.expected,
-    transfer: shift.transfer.expected,
-  };
-
-  return (
-    <Modal
-      title="Cuadratura parcial"
-      subtitle={`Turno en curso · Folio ${shift.folio}`}
-      onClose={onClose}
-    >
-      <p className="text-sm leading-relaxed text-muted">
-        Arqueo intermedio sin cerrar la caja: cuenta lo que hay ahora y compara contra lo que el
-        sistema espera. Queda registrado con hora y responsable.
-      </p>
-      <div className="mt-5 space-y-4">
-        {FIELDS.map((f) => (
-          <div key={f.key}>
-            <label className="kicker text-dim" htmlFor={`cq-${f.key}`}>
-              {f.label}
-            </label>
-            <MoneyInput
-              id={`cq-${f.key}`}
-              value={counted[f.key]}
-              onValueChange={(v) => setCounted((c) => ({ ...c, [f.key]: v }))}
-              className={fieldClass}
-            />
-            <ArqueoDiff diff={counted[f.key] - expected[f.key]} />
-          </div>
-        ))}
-      </div>
-      <Button className="mt-5 w-full" onClick={() => onConfirm(counted)}>
-        Registrar cuadratura
-      </Button>
-    </Modal>
   );
 }
 
@@ -733,7 +394,6 @@ function CloseShiftModal({
         <Row label="Crédito esperado" value={formatCLP(shift.credit.expected)} />
         <Row label="Transferencia esperada" value={formatCLP(shift.transfer.expected)} />
         <Row label="Ingresos totales" value={formatCLP(ingresosTotales(shift))} />
-        <Row label="Gastos" value={formatCLP(shift.expenses.real)} />
         <Row label="Utilidad del turno" value={formatCLP(utilidadTurno(shift))} accent />
       </dl>
 

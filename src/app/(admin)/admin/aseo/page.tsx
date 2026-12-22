@@ -1,19 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { IdScanModal } from "@/components/admin/IdScanModal";
 import { TipInput, type TipValue } from "@/components/admin/TipInput";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { cleaningChecklistFor } from "@/data/cleaning";
-import { comprobanteHtml, printTicket } from "@/lib/printTicket";
-import { formatCLP, formatDateTime, formatTime } from "@/lib/format";
-import { guestLabel, lookupGuest } from "@/lib/guestLookup";
-import { exampleIdentity } from "@/lib/idScan";
-import { photoToDataUrl } from "@/lib/photo";
+import { formatCLP, formatTime } from "@/lib/format";
 import { getCategory } from "@/lib/pricing";
-import { RoomQrScanModal } from "@/components/admin/RoomQrScanModal";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -56,60 +50,6 @@ function EmptyState({ text }: { text: string }) {
     <div className="border border-line bg-surface/40 px-6 py-16 text-center">
       <p className="font-display text-2xl text-cream">{text}</p>
     </div>
-  );
-}
-
-/** Adjuntar fotografía (cámara o galería): vista previa y quitar. */
-function PhotoField({
-  photo,
-  onPhoto,
-  label = "Adjuntar fotografía",
-}: {
-  photo: string | null;
-  onPhoto: (dataUrl: string | null) => void;
-  label?: string;
-}) {
-  if (photo) {
-    return (
-      <div className="flex items-center gap-3 border border-line bg-surface/40 p-3">
-        {/* eslint-disable-next-line @next/next/no-img-element -- foto local de la demo */}
-        <img
-          src={photo}
-          alt="Fotografía adjunta"
-          className="size-14 shrink-0 rounded-xs border border-line object-cover"
-        />
-        <span className="min-w-0 flex-1 text-sm text-muted">Fotografía adjunta</span>
-        <button
-          type="button"
-          onClick={() => onPhoto(null)}
-          className="shrink-0 text-xs uppercase tracking-[0.14em] text-dim transition-colors hover:text-busy"
-        >
-          Quitar
-        </button>
-      </div>
-    );
-  }
-  return (
-    <label className="flex min-h-[48px] cursor-pointer items-center justify-between gap-3 border border-dashed border-line px-4 py-3 transition-colors hover:border-gold/60">
-      <span className="text-sm text-muted">{label}</span>
-      <span className="kicker text-dim">Cámara o galería</span>
-      <input
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="sr-only"
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (!file) return;
-          try {
-            onPhoto(await photoToDataUrl(file));
-          } catch {
-            onPhoto(null);
-          }
-        }}
-      />
-    </label>
   );
 }
 
@@ -188,32 +128,24 @@ export default function AseoPage() {
   const {
     rooms,
     cleaningLog,
-    cleaningKits,
     charges,
-    blacklist,
     startCleaning,
     finishCleaning,
     reportMaintenance,
     payCharge,
-    updateStayGuest,
   } = useAppStore();
   const { user } = useSession();
   const [now, setNow] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("pendientes");
   const [reporting, setReporting] = useState<Room | null>(null);
   const [note, setNote] = useState("");
-  const [reportPhoto, setReportPhoto] = useState<string | null>(null);
   // Cobro en pieza: ticket seleccionado y método de pago elegido.
   const [paying, setPaying] = useState<RoomCharge | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>("cash");
   const [payTip, setPayTip] = useState<TipValue>({ amount: 0, method: "cash" });
-  // Registro del huésped desde la pieza (escaneo de cédula de la camarera).
-  const [scanningRoom, setScanningRoom] = useState<Room | null>(null);
-  // Checklist obligatorio antes de marcar la pieza lista (+ observación con foto).
+  // Lista de revisión obligatoria antes de marcar la pieza lista.
   const [finishing, setFinishing] = useState<Room | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [finishNote, setFinishNote] = useState("");
-  const [finishPhoto, setFinishPhoto] = useState<string | null>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- siembra la hora actual al montar (cronómetros en vivo)
@@ -224,8 +156,7 @@ export default function AseoPage() {
 
   const by = user?.name;
   const actor = user ? { name: user.name, role: user.role } : undefined;
-  const [qrOpen, setQrOpen] = useState(false);
-  const [qrMsg, setQrMsg] = useState<{ tone: "ok" | "busy"; text: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const pendientes = rooms.filter((r) => r.status === "cleaning" && !r.cleaningStartedAt);
   const proceso = rooms.filter((r) => r.status === "cleaning" && r.cleaningStartedAt);
   const visible = tab === "pendientes" ? pendientes : tab === "proceso" ? proceso : [];
@@ -247,128 +178,28 @@ export default function AseoPage() {
     const tipAmount = payTip.amount;
     payCharge(charge.id, payMethod, by, actor, payTip.amount > 0 ? payTip : undefined);
     const room = rooms.find((r) => r.id === charge.roomId);
-    // Sale el boucher de cobro para el huésped (con IVA, ticket y datos del recinto).
-    if (room) {
-      const category = getCategory(room.categoryId);
-      printTicket(
-        comprobanteHtml({
-          folio: room.id.padStart(6, "0"),
-          room: `Habitación ${room.number}`,
-          at: formatDateTime(new Date()),
-          user: by ?? "Aseo",
-          guestId: room.stay?.guestRut,
-          concept: `${category.name} · ${charge.concept}`,
-          lines: [{ qty: 1, name: charge.concept, amount: charge.amount }],
-          total: charge.amount,
-          method: PAY_METHODS.find((m) => m.value === payMethod)?.label ?? payMethod,
-          tip: tipAmount > 0 ? tipAmount : undefined,
-          received: payMethod === "cash" ? charge.amount + tipAmount : undefined,
-        }),
-        "Comprobante de cobro",
-      );
-    }
-    setQrMsg({
-      tone: "ok",
-      text: `Cobro registrado: ${formatCLP(charge.amount)} en la habitación ${room?.number ?? charge.roomId} (${PAY_METHODS.find((m) => m.value === payMethod)?.label.toLowerCase()})${tipAmount > 0 ? ` + propina ${formatCLP(tipAmount)}` : ""}. Salió el comprobante. Ahora escanea la cédula del huésped.`,
-    });
+    setNotice(
+      `Cobro registrado: ${formatCLP(charge.amount)} en la habitación ${room?.number ?? charge.roomId} (${PAY_METHODS.find((m) => m.value === payMethod)?.label.toLowerCase()})${tipAmount > 0 ? ` + propina ${formatCLP(tipAmount)}` : ""}.`,
+    );
     setPaying(null);
     setPayMethod("cash");
     setPayTip({ amount: 0, method: "cash" });
-    // Flujo del cliente: cobro → escaneo de carnet → sincronización con
-    // recepción. El escáner se abre solo como paso siguiente.
-    if (room) setScanningRoom(room);
-  }
-
-  /**
-   * El escaneo de la camarera registra al huésped y lo reconoce al instante:
-   * lista negra, frecuente/VIP o cualquier antecedente del historial. El aviso
-   * no depende de que el personal recuerde al cliente.
-   */
-  function handleGuestScan(name: string, rut: string) {
-    if (!scanningRoom) return;
-    updateStayGuest(scanningRoom.id, name, rut, actor);
-    const { blocked, guest } = lookupGuest(rut, blacklist);
-    const antecedente = guest?.notes ? ` Antecedente: ${guest.notes}` : "";
-    setQrMsg(
-      blocked
-        ? {
-            tone: "busy",
-            text: `Alerta: ${blocked.name} está en la lista negra (${blocked.reason}). Avisa a recepción antes de continuar.`,
-          }
-        : guest
-          ? {
-              tone: "ok",
-              text: `${guestLabel(guest)}: ${guest.name} (${guest.visits} visita${guest.visits === 1 ? "" : "s"}).${antecedente} Registrado en la habitación ${scanningRoom.number}; recepción ya lo ve en el tablero.`,
-            }
-          : {
-              tone: "ok",
-              text: `Huésped registrado en la habitación ${scanningRoom.number}: ${name || "sin nombre"} · ${rut}. Sin antecedentes en el historial.`,
-            },
-    );
-    setScanningRoom(null);
-  }
-
-  /** El QR de la pieza reemplaza el talonario: inicia el aseo a nombre de quien escanea. */
-  function handleScannedRoom(roomNumber: number) {
-    const room = rooms.find((r) => r.number === roomNumber);
-    setQrOpen(false);
-    if (!room) {
-      setQrMsg({ tone: "busy", text: `La habitación ${roomNumber} no existe en el recinto.` });
-      return;
-    }
-    if (room.status === "cleaning" && !room.cleaningStartedAt) {
-      startCleaning(room.id, by, actor);
-      setTab("proceso");
-      setQrMsg({
-        tone: "ok",
-        text: `Aseo iniciado en la habitación ${room.number} a nombre de ${by ?? "tu usuario"}. El tiempo está corriendo.`,
-      });
-      return;
-    }
-    if (room.status === "cleaning") {
-      setQrMsg({
-        tone: "busy",
-        text: `La habitación ${room.number} ya tiene el aseo en proceso${room.cleaningAssignee ? ` (${room.cleaningAssignee})` : ""}.`,
-      });
-      return;
-    }
-    setQrMsg({
-      tone: "busy",
-      text:
-        room.status === "occupied"
-          ? `La habitación ${room.number} está ocupada: aún no pasa a limpieza.`
-          : room.status === "maintenance"
-            ? `La habitación ${room.number} está en mantención.`
-            : `La habitación ${room.number} está disponible: no tiene aseo pendiente.`,
-    });
   }
 
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <span className="kicker text-gold">Aseo</span>
-          <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Mis habitaciones</h1>
-          <p className="mt-2 text-sm text-muted">
-            Escanea el QR de la pieza al entrar: queda a tu nombre y corre el tiempo. En
-            Cobros están los tickets por cobrar en la pieza.
-          </p>
-        </div>
-        <Button size="lg" onClick={() => { setQrMsg(null); setQrOpen(true); }} className="shrink-0">
-          Escanear QR
-        </Button>
+      <div className="mb-6">
+        <span className="kicker text-gold">Aseo</span>
+        <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Mis habitaciones</h1>
+        <p className="mt-2 text-sm text-muted">
+          Empieza la limpieza al entrar a la pieza: queda a tu nombre y corre el tiempo. En
+          Cobros están los tickets por cobrar en la pieza.
+        </p>
       </div>
 
-      {qrMsg && (
-        <div
-          className={cn(
-            "mb-5 border px-4 py-3 text-sm",
-            qrMsg.tone === "ok"
-              ? "border-ok/50 bg-ok/10 text-ok"
-              : "border-busy/50 bg-busy/10 text-busy",
-          )}
-        >
-          {qrMsg.text}
+      {notice && (
+        <div className="mb-5 border border-ok/50 bg-ok/10 px-4 py-3 text-sm text-ok">
+          {notice}
         </div>
       )}
 
@@ -417,13 +248,7 @@ export default function AseoPage() {
                       {since && <p className="mt-1 text-xs text-dim">Esperando {since}</p>}
                     </div>
                   </div>
-                  {charge.courtesies.length > 0 && (
-                    <p className="mt-3 border-t border-line pt-3 text-sm text-muted">
-                      <span className="kicker text-dim">Preparar y llevar · </span>
-                      {charge.courtesies.join(" · ")}
-                    </p>
-                  )}
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                  <div className="mt-5">
                     <Button
                       size="lg"
                       className="w-full"
@@ -433,14 +258,6 @@ export default function AseoPage() {
                       }}
                     >
                       Registrar cobro
-                    </Button>
-                    <Button
-                      size="lg"
-                      variant="secondary"
-                      className="w-full"
-                      onClick={() => setScanningRoom(room)}
-                    >
-                      Escanear cédula
                     </Button>
                   </div>
                 </div>
@@ -485,14 +302,11 @@ export default function AseoPage() {
               onStart={() => startCleaning(room.id, by)}
               onFinish={() => {
                 setChecked(new Set());
-                setFinishNote("");
-                setFinishPhoto(null);
                 setFinishing(room);
               }}
               onReport={() => {
                 setReporting(room);
                 setNote("");
-                setReportPhoto(null);
               }}
             />
           ))
@@ -517,18 +331,12 @@ export default function AseoPage() {
               placeholder="Ej: ampolleta quemada, llave del jacuzzi gotea"
               className="min-h-[88px] w-full resize-none rounded-sm border border-line bg-surface px-3 py-2.5 text-sm text-cream placeholder:text-dim focus:border-gold/60 focus-visible:outline-none"
             />
-            <PhotoField
-              photo={reportPhoto}
-              onPhoto={setReportPhoto}
-              label="Adjuntar fotografía del problema"
-            />
             <Button
               size="lg"
               className="w-full"
               onClick={() => {
-                reportMaintenance(reporting.id, note, by, actor, reportPhoto ?? undefined);
+                reportMaintenance(reporting.id, note, by, actor);
                 setReporting(null);
-                setReportPhoto(null);
               }}
             >
               Reportar mantención
@@ -537,7 +345,7 @@ export default function AseoPage() {
         </Modal>
       )}
 
-      {/* Checklist obligatorio antes de confirmar la pieza lista */}
+      {/* Lista de revisión obligatoria antes de confirmar la pieza lista */}
       {finishing && (
         <Modal
           title={`Habitación ${finishing.number} lista`}
@@ -546,8 +354,8 @@ export default function AseoPage() {
         >
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-muted">
-              Marca cada tarea antes de confirmar. La pieza vuelve a Disponible y los insumos
-              del aseo se descuentan solos del inventario.
+              Marca cada tarea antes de confirmar. La pieza vuelve a Disponible y la limpieza
+              queda registrada a tu nombre, con su hora de inicio y su duración.
             </p>
             <div className="divide-y divide-line border border-line bg-surface/40">
               {cleaningChecklistFor(finishing.categoryId).map((task) => {
@@ -575,44 +383,13 @@ export default function AseoPage() {
                 );
               })}
             </div>
-            <p className="text-xs leading-relaxed text-dim">
-              Insumos de esta categoría:{" "}
-              {(cleaningKits[finishing.categoryId] ?? []).map((k) => k.label).join(" · ")}.
-            </p>
-            <div className="space-y-3 border-t border-line pt-4">
-              <label className="kicker text-dim" htmlFor="finish-note">
-                Observación (opcional)
-              </label>
-              <textarea
-                id="finish-note"
-                value={finishNote}
-                onChange={(e) => setFinishNote(e.target.value)}
-                rows={2}
-                placeholder="Ej: mancha en alfombra, falta un vaso, daño menor"
-                className="min-h-[64px] w-full resize-none rounded-sm border border-line bg-surface px-3 py-2.5 text-sm text-cream placeholder:text-dim focus:border-gold/60 focus-visible:outline-none"
-              />
-              {(finishNote.trim() || finishPhoto) && (
-                <PhotoField
-                  photo={finishPhoto}
-                  onPhoto={setFinishPhoto}
-                  label="Adjuntar fotografía de la observación"
-                />
-              )}
-            </div>
             <Button
               size="lg"
               className="w-full"
               disabled={checked.size < cleaningChecklistFor(finishing.categoryId).length}
               onClick={() => {
-                finishCleaning(finishing.id, actor, {
-                  checklist: true,
-                  note: finishNote,
-                  photo: finishPhoto ?? undefined,
-                });
-                setQrMsg({
-                  tone: "ok",
-                  text: `Habitación ${finishing.number} lista: checklist completo e insumos descontados del inventario.${finishNote.trim() ? " La observación quedó en el historial." : ""}`,
-                });
+                finishCleaning(finishing.id, actor, { checklist: true });
+                setNotice(`Habitación ${finishing.number} lista: lista de revisión completa.`);
                 setFinishing(null);
               }}
             >
@@ -636,12 +413,6 @@ export default function AseoPage() {
                 {formatCLP(paying.amount)}
               </span>
             </div>
-            {paying.courtesies.length > 0 && (
-              <p className="text-sm text-muted">
-                <span className="kicker text-dim">Llevar · </span>
-                {paying.courtesies.join(" · ")}
-              </p>
-            )}
             <div>
               <span className="kicker text-dim">Medio de pago</span>
               <div className="mt-2 grid grid-cols-2 gap-2">
@@ -671,31 +442,6 @@ export default function AseoPage() {
             </Button>
           </div>
         </Modal>
-      )}
-
-      {/* Escaneo de cédula desde la pieza: registra al huésped y consulta lista negra */}
-      {scanningRoom && (
-        <IdScanModal
-          onResult={({ name, rut }) => handleGuestScan(name ?? "", rut ?? "")}
-          onSimulate={() => {
-            const identity = exampleIdentity(scanningRoom.number);
-            handleGuestScan(identity.name, identity.rut);
-          }}
-          onClose={() => setScanningRoom(null)}
-        />
-      )}
-
-      {qrOpen && (
-        <RoomQrScanModal
-          onRoom={handleScannedRoom}
-          onExample={
-            pendientes[0] ? () => handleScannedRoom(pendientes[0].number) : undefined
-          }
-          exampleLabel={
-            pendientes[0] ? `Usar habitación de ejemplo (${pendientes[0].number})` : undefined
-          }
-          onClose={() => setQrOpen(false)}
-        />
       )}
     </div>
   );

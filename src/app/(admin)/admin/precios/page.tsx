@@ -295,10 +295,6 @@ export default function PreciosPage() {
         Los precios de productos se editan en{" "}
         <Link href="/admin/inventario" className="text-gold transition-colors hover:text-gold-soft">
           Inventario
-        </Link>{" "}
-        y los combos en{" "}
-        <Link href="/admin/paquetes" className="text-gold transition-colors hover:text-gold-soft">
-          Paquetes
         </Link>
         .
       </p>

@@ -15,7 +15,6 @@ import { SEED_BRANCHES } from "@/data/branches";
 import { SEED_CLEANING_KITS, SEED_CLEANING_LOG } from "@/data/cleaning";
 import { SEED_CHARGES } from "@/data/charges";
 import { SEED_COUPONS } from "@/data/coupons";
-import { openingPackFor } from "@/data/courtesies";
 import { freeMachineName, SEED_LAUNDRY, seedLaundryTimes } from "@/data/laundry";
 import { LINEN_STOCK, SEED_LINEN_INCIDENTS } from "@/data/linens";
 import { SEED_PACKAGES } from "@/data/packages";
@@ -93,7 +92,7 @@ import type {
 
 // v21: cambio de pieza con diferencia de tarifa, bloqueo de liberación con
 // cobro pendiente, recepción de pedidos en cocina (tiempos) y consumo interno.
-const STORAGE_KEY = "m-motel-state-v21";
+const STORAGE_KEY = "m-motel-propuesta-v1";
 
 /** Suma a ambas líneas del corte: lo registrado por el sistema es lo que debería
  * haber (deber) y, con el turno abierto, se asume que también está (real). La
@@ -778,19 +777,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           note: opts?.note?.trim() || undefined,
           photo: opts?.photo,
         };
-        // El aseo descuenta solo los insumos (medición vigente de la categoría,
-        // editable por administración) desde la bodega de lavandería/aseo.
-        const kit = prev.cleaningKits[room.categoryId] ?? [];
-        const kitMovements: InventoryMovement[] = kit.map((k, i) => ({
-          id: `${makeId("m")}-a${i}`,
-          productId: k.productId,
-          type: "ajuste",
-          quantity: -k.quantity,
-          at: now,
-          refId: `aseo-${roomId}`,
-          user: `Insumos de aseo · Hab. ${room.number}`,
-        }));
-        const kitById = new Map(kit.map((k) => [k.productId, k.quantity]));
         return {
           ...prev,
           rooms: prev.rooms.map((r) =>
@@ -804,19 +790,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                 }
               : r,
           ),
-          products: prev.products.map((p) => {
-            const qty = kitById.get(p.id);
-            return qty
-              ? {
-                  ...p,
-                  laundryStock: Math.max(
-                    0,
-                    Math.round(((p.laundryStock ?? 0) - qty) * 10) / 10,
-                  ),
-                }
-              : p;
-          }),
-          movements: [...kitMovements, ...prev.movements],
           cleaningLog: [entry, ...prev.cleaningLog],
           audit: [
             auditEntry(
@@ -825,7 +798,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
               "Limpieza",
               `Habitación ${room.number}${minutes != null ? ` · ${minutes} min` : ""} · ${
                 entry.checklist ? "checklist completo" : "checklist incompleto"
-              }${entry.note ? " · con observación" : ""} · insumos descontados`,
+              }`,
               actor ??
                 (room.cleaningAssignee ? { name: room.cleaningAssignee, role: "aseo" } : undefined),
             ),
@@ -1158,18 +1131,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         const total = priceFor(category, dayType, duration);
         const checkInAt = new Date();
         const until = new Date(checkInAt.getTime() + duration * 3600000).toISOString();
-        // El paquete de ingreso de la categoría se descarga solo del stock de recepción.
-        const openingPack = openingPackFor(room.categoryId);
-        const courtesyMovements: InventoryMovement[] = openingPack.map((c, i) => ({
-          id: `${makeId("m")}-c${i}`,
-          productId: c.productId,
-          type: "ajuste",
-          quantity: -c.quantity,
-          at: checkInAt.toISOString(),
-          refId: `cortesia-apertura-${roomId}`,
-          user: `Paquete de ingreso · Hab. ${room.number}`,
-        }));
-        const courtesyById = new Map(openingPack.map((c) => [c.productId, c.quantity]));
         // Ticket interno de cobro: la camarera lo cobra en la pieza al inicio.
         const charge: RoomCharge = {
           id: makeId("ch"),
@@ -1183,11 +1144,6 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         return {
           ...prev,
           charges: [charge, ...prev.charges],
-          products: prev.products.map((p) => {
-            const qty = courtesyById.get(p.id);
-            return qty ? { ...p, stock: Math.max(0, p.stock - qty) } : p;
-          }),
-          movements: [...courtesyMovements, ...prev.movements],
           rooms: prev.rooms.map((r) =>
             r.id === roomId
               ? {
@@ -1202,26 +1158,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
                     guestRut: guestRut?.trim() || undefined,
                     checkInAt: checkInAt.toISOString(),
                   },
-                  // El paquete de ingreso abre el listado de cortesías de la pieza.
-                  courtesies: openingPack.map((c, i) => ({
-                    id: `${makeId("sc")}-${i}`,
-                    productId: c.productId,
-                    label: c.label,
-                    quantity: c.quantity,
-                    at: checkInAt.toISOString(),
-                    opening: true,
-                  })),
+                  courtesies: [],
                 }
               : r,
           ),
           audit: [
-            auditEntry(
-              "crear",
-              "Registró el paquete de ingreso",
-              "Cortesías",
-              `Habitación ${room.number} · ${openingPack.map((c) => `${c.quantity}× ${c.label}`).join(" · ")}`,
-              actor,
-            ),
             auditEntry(
               "estado",
               "Hizo un check-in",

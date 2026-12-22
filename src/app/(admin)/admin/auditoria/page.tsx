@@ -46,6 +46,9 @@ const TYPE_FILTERS: { value: string; label: string }[] = [
 
 const PAGE_SIZE = 10;
 
+// Módulos fuera del alcance vigente: sus registros de ejemplo no se listan.
+const RETIRED_MODULES = new Set(["Tienda online", "Anomalías", "Cortesías", "Lista negra"]);
+
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-6">
@@ -69,6 +72,7 @@ export default function AuditoriaPage() {
   const list = useMemo(
     () =>
       [...audit]
+        .filter((a) => !RETIRED_MODULES.has(a.module))
         .filter((a) => typeFilter === "all" || a.type === typeFilter)
         .filter((a) => {
           const day = a.at.slice(0, 10);

@@ -7,11 +7,9 @@ import { Modal } from "@/components/ui/Modal";
 import { ProductThumb } from "@/components/ui/ProductThumb";
 import { Select } from "@/components/ui/Select";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
-import { nextGuideFolio } from "@/data/transfers";
 import { WAREHOUSES, warehouseName } from "@/data/warehouses";
 import { centralOf, laundryOf, stockOf, totalOf } from "@/lib/inventory";
 import { formatDateTime, formatTime } from "@/lib/format";
-import { guiaHtml, printTicket, solicitudHtml } from "@/lib/printTicket";
 import { useSession } from "@/lib/session";
 import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -50,8 +48,8 @@ function pendingOf(item: TransferItem): number {
 
 const FAMILY_FILTERS = [
   { value: "all", label: "Todas las familias" },
-  { value: "carta", label: "Carta / room service" },
-  { value: "sexshop", label: "Sexshop" },
+  { value: "carta", label: "Room service" },
+  { value: "sexshop", label: "Boutique" },
   { value: "insumo", label: "Insumos" },
 ];
 
@@ -100,7 +98,6 @@ export default function BodegasPage() {
   const [query, setQuery] = useState("");
   const [familyFilter, setFamilyFilter] = useState("all");
   const [page, setPage] = useState(0);
-  const [printMsg, setPrintMsg] = useState<string | null>(null);
   const [transferModal, setTransferModal] = useState<"solicitud" | "directo" | null>(null);
   const [prefillId, setPrefillId] = useState<string | null>(null);
   const [detail, setDetail] = useState<Transfer | null>(null);
@@ -194,55 +191,6 @@ export default function BodegasPage() {
     setTransferModal(canDeliver ? "directo" : "solicitud");
   }
 
-  const POPUP_BLOCKED =
-    "El navegador bloqueó la ventana de impresión. Permite ventanas emergentes y vuelve a intentarlo.";
-
-  /**
-   * Vale de solicitud impreso: el papel que el bodeguero lleva a la bodega
-   * central para preparar el pedido (allá no hay computador).
-   */
-  function printSolicitud(t: Pick<Transfer, "id" | "from" | "to" | "items" | "requestedBy" | "createdAt" | "note">) {
-    const ok = printTicket(
-      solicitudHtml({
-        id: `Solicitud ${t.id}`,
-        from: warehouseName(t.from),
-        to: warehouseName(t.to),
-        at: formatDateTime(new Date(t.createdAt)),
-        requestedBy: t.requestedBy,
-        lines: t.items.map((it) => ({
-          name: nameById.get(it.productId) ?? it.productId,
-          requested: it.quantity,
-        })),
-        note: t.note,
-      }),
-      `Solicitud de reposición ${t.id}`,
-    );
-    setPrintMsg(ok ? null : POPUP_BLOCKED);
-  }
-
-  /** Guía de despacho impresa (folio asignado al entregar). */
-  function printGuia(t: Transfer, folioOverride?: number) {
-    const ok = printTicket(
-      guiaHtml({
-        folio: folioOverride ?? t.folio ?? 0,
-        from: warehouseName(t.from),
-        to: warehouseName(t.to),
-        at: formatDateTime(new Date(t.deliveredAt ?? t.createdAt)),
-        requestedBy: t.requestedBy,
-        deliveredBy: t.deliveredBy ?? userLabel,
-        receivedBy: t.receivedBy,
-        lines: t.items.map((it) => ({
-          name: nameById.get(it.productId) ?? it.productId,
-          requested: it.quantity,
-          delivered: it.delivered ?? it.quantity,
-        })),
-        note: t.note,
-      }),
-      `Guía de despacho ${folioOverride ?? t.folio ?? t.id}`,
-    );
-    setPrintMsg(ok ? null : POPUP_BLOCKED);
-  }
-
   return (
     <div className="mx-auto max-w-5xl">
       <div className="mb-8 flex items-start justify-between gap-4">
@@ -328,12 +276,6 @@ export default function BodegasPage() {
               </li>
             ))}
           </ul>
-        </div>
-      )}
-
-      {printMsg && (
-        <div className="mb-5 border border-busy/50 bg-busy/10 px-4 py-3">
-          <p className="text-sm text-busy">{printMsg}</p>
         </div>
       )}
 
@@ -510,7 +452,10 @@ export default function BodegasPage() {
                   {t.receivedBy ? ` · Recibió ${t.receivedBy}` : ""}
                 </p>
               </button>
-              {t.status !== "rechazado" && (
+              {t.status !== "rechazado" &&
+                ((t.status === "solicitado" && canDeliver) ||
+                  ((t.status === "entregado" || t.status === "parcial") && canRequest) ||
+                  Boolean(t.folio)) && (
                 <div className="flex flex-wrap gap-3 border-t border-line px-5 py-3">
                   {t.status === "solicitado" && canDeliver && (
                     <>
@@ -531,14 +476,10 @@ export default function BodegasPage() {
                       Confirmar recepción
                     </Button>
                   )}
-                  {/* El papel viaja a bodega central: allá no hay computador. */}
-                  {t.status === "solicitado" ? (
-                    <Button size="sm" variant="ghost" onClick={() => printSolicitud(t)}>
-                      Imprimir solicitud
-                    </Button>
-                  ) : t.folio ? (
-                    <Button size="sm" variant="ghost" onClick={() => printGuia(t)}>
-                      Imprimir guía
+                  {/* La guía interna se consulta en pantalla, con su folio. */}
+                  {t.folio ? (
+                    <Button size="sm" variant="ghost" onClick={() => setDetail(t)}>
+                      Ver guía
                     </Button>
                   ) : null}
                 </div>
@@ -615,17 +556,7 @@ export default function BodegasPage() {
           }}
           onSubmit={(items, note, from, to) => {
             if (transferModal === "solicitud") {
-              const id = requestTransfer(items, userLabel, note, actor, to);
-              // El vale sale solo: con ese papel el bodeguero prepara el pedido.
-              printSolicitud({
-                id,
-                from: "central",
-                to,
-                items,
-                requestedBy: userLabel,
-                createdAt: new Date().toISOString(),
-                note: note.trim() || undefined,
-              });
+              requestTransfer(items, userLabel, note, actor, to);
             } else {
               createDirectTransfer(from, to, items, userLabel, actor);
             }
@@ -647,34 +578,6 @@ export default function BodegasPage() {
               <span className={cn("kicker", STATUS_CLASS[detail.status])}>
                 {STATUS_LABEL[detail.status]}
               </span>
-              {detail.folio && detail.deliveredAt && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    printTicket(
-                      guiaHtml({
-                        folio: detail.folio ?? 0,
-                        from: warehouseName(detail.from),
-                        to: warehouseName(detail.to),
-                        at: formatDateTime(new Date(detail.deliveredAt ?? detail.createdAt)),
-                        requestedBy: detail.requestedBy,
-                        deliveredBy: detail.deliveredBy ?? "—",
-                        receivedBy: detail.receivedBy,
-                        lines: detail.items.map((it) => ({
-                          name: nameById.get(it.productId) ?? it.productId,
-                          requested: it.quantity,
-                          delivered: it.delivered ?? it.quantity,
-                        })),
-                        note: detail.note,
-                      }),
-                      `Guía de despacho ${detail.folio}`,
-                    )
-                  }
-                >
-                  Imprimir guía
-                </Button>
-              )}
             </div>
 
             <div className="border border-line">
@@ -764,25 +667,7 @@ export default function BodegasPage() {
           products={products}
           onClose={() => setDelivering(null)}
           onConfirm={(quantities) => {
-            const folio = nextGuideFolio(transfers);
             deliverTransfer(delivering.id, userLabel, actor, quantities);
-            // La guía definitiva sale sola: acompaña la mercadería al destino.
-            printGuia(
-              {
-                ...delivering,
-                deliveredBy: userLabel,
-                deliveredAt: new Date().toISOString(),
-                items: delivering.items.map((it) => {
-                  const p = products.find((x) => x.id === it.productId);
-                  const available = p ? Math.max(0, stockOf(p, delivering.from)) : 0;
-                  return {
-                    ...it,
-                    delivered: Math.min(quantities[it.productId] ?? 0, it.quantity, available),
-                  };
-                }),
-              },
-              folio,
-            );
             setDelivering(null);
           }}
         />
@@ -1244,7 +1129,7 @@ function DeliverModal({
         <p className="text-xs leading-relaxed text-dim">
           {anyPending
             ? "Entrega parcial: lo no entregado queda pendiente, visible en la guía y en la sugerencia de reposición."
-            : "El stock se mueve al confirmar y la guía de despacho queda con su folio para imprimir."}
+            : "El stock se mueve al confirmar y la guía de despacho queda registrada con su folio."}
         </p>
 
         <Button className="w-full" disabled={nothing} onClick={() => onConfirm(quantities)}>

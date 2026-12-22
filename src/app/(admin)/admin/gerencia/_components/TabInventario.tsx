@@ -98,7 +98,7 @@ export function TabInventario() {
           </BarChart>
         </ChartCard>
 
-        <ChartCard title="Consumo por familia (8 semanas)" hint="Unidades consumidas: carta, sexshop e insumos.">
+        <ChartCard title="Consumo por familia (8 semanas)" hint="Unidades consumidas: room service, boutique e insumos.">
           <BarChart data={CONSUMPTION_8W} margin={{ left: 0, right: 8 }}>
             <CartesianGrid stroke={GRID} vertical={false} />
             <XAxis dataKey="week" stroke={AXIS} fontSize={10} tickLine={false} axisLine={false} />
@@ -108,8 +108,8 @@ export function TabInventario() {
               cursor={{ fill: "rgba(201,162,74,0.06)" }}
               formatter={(v, name) => [`${v} unidades`, String(name)]}
             />
-            <Bar dataKey="carta" name="Carta" stackId="c" fill={GOLD} />
-            <Bar dataKey="sexshop" name="Sexshop" stackId="c" fill={WINE} />
+            <Bar dataKey="carta" name="Room service" stackId="c" fill={GOLD} />
+            <Bar dataKey="sexshop" name="Boutique" stackId="c" fill={WINE} />
             <Bar dataKey="insumo" name="Insumos" stackId="c" fill={STONE} radius={[2, 2, 0, 0]} />
           </BarChart>
         </ChartCard>

@@ -20,7 +20,7 @@ export default function CortesPage() {
   const { shift, pastShifts, products, movements, transactions } = useAppStore();
   const { user } = useSession();
   const [selected, setSelected] = useState<ClosedShift | null>(null);
-  // El corte en curso itemiza TODO el catálogo: carta y sexshop entran al mismo corte.
+  // El corte en curso itemiza los artículos vendidos en el turno.
   const items = useMemo(
     () => shiftItems(movements, products, shift.id),
     [movements, products, shift.id],
@@ -51,8 +51,8 @@ export default function CortesPage() {
         <span className="kicker text-gold">Reportes</span>
         <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Cortes de caja</h1>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-          Corte del turno en curso, con el detalle que se imprime. Al cerrar un turno, su corte
-          queda archivado en esta sección.
+          Corte del turno en curso, con su detalle. Al cerrar un turno, su corte queda archivado
+          en esta sección.
         </p>
       </div>
 

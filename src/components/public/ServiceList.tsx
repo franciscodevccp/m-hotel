@@ -1,7 +1,7 @@
 const SERVICES = [
   {
     title: "Room service gourmet",
-    desc: "Carta caliente y coctelería las 24 horas, directo a la habitación.",
+    desc: "Cocina caliente y coctelería las 24 horas, directo a la habitación.",
   },
   {
     title: "Jacuzzi privado",

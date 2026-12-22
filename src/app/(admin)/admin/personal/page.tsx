@@ -68,7 +68,6 @@ function ChartCard({ title, hint, children }: { title: string; hint: string; chi
 
 interface ActivityRow {
   id: string;
-  kind: "limpieza" | "lavanderia";
   label: string;
   by: string;
   at: string;
@@ -76,7 +75,7 @@ interface ActivityRow {
 }
 
 export default function PersonalPage() {
-  const { cleaningLog, laundry, audit } = useAppStore();
+  const { cleaningLog, audit } = useAppStore();
   const { user } = useSession();
   const [staffFilter, setStaffFilter] = useState("all");
   const [period, setPeriod] = useState("30");
@@ -153,30 +152,20 @@ export default function PersonalPage() {
     ];
   }, [filtered]);
 
-  // --- Tabla de actividad (limpiezas + lavandería intercaladas) ---
-  const activity = useMemo<ActivityRow[]>(() => {
-    const cleanRows: ActivityRow[] = filtered.map((e) => ({
-      id: e.id,
-      kind: "limpieza",
-      label: `Habitación ${e.roomId}`,
-      by: e.by ?? "—",
-      at: e.at,
-      detail: fmtDuration(e.minutes),
-    }));
-    const laundryRows: ActivityRow[] = laundry
-      .filter((l) => l.by)
-      .filter((l) => new Date(l.createdAt).getTime() >= cutoff)
-      .filter((l) => staffFilter === "all" || l.by === staffFilter)
-      .map((l) => ({
-        id: l.id,
-        kind: "lavanderia",
-        label: "Lavandería · carga",
-        by: l.by ?? "—",
-        at: l.createdAt,
-        detail: `${l.sheets} sábanas · ${l.towels} toallas · ${l.robes} batas`,
-      }));
-    return [...cleanRows, ...laundryRows].sort((a, b) => b.at.localeCompare(a.at));
-  }, [filtered, laundry, cutoff, staffFilter]);
+  // --- Tabla de actividad: limpiezas terminadas ---
+  const activity = useMemo<ActivityRow[]>(
+    () =>
+      filtered
+        .map((e) => ({
+          id: e.id,
+          label: `Habitación ${e.roomId}`,
+          by: e.by ?? "—",
+          at: e.at,
+          detail: fmtDuration(e.minutes),
+        }))
+        .sort((a, b) => b.at.localeCompare(a.at)),
+    [filtered],
+  );
 
   const pageCount = Math.max(1, Math.ceil(activity.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
@@ -326,7 +315,7 @@ export default function PersonalPage() {
       <div className="mt-8">
         <h2 className="font-display text-2xl text-cream">Actividad</h2>
         <p className="mt-1 text-sm text-muted">
-          Tareas ejecutadas: limpiezas terminadas y cargas de lavandería tomadas.
+          Limpiezas terminadas por cada trabajadora, con su hora y duración.
         </p>
 
         <div className="mt-4 border border-line bg-surface/40">
@@ -346,14 +335,7 @@ export default function PersonalPage() {
                 key={row.id}
                 className="grid grid-cols-1 gap-1 border-b border-line px-5 py-3.5 last:border-b-0 sm:grid-cols-[1.2fr_1fr_120px_110px_130px] sm:items-baseline sm:gap-4"
               >
-                <span className="text-sm text-cream">
-                  {row.label}
-                  {row.kind === "lavanderia" && (
-                    <span className="ml-2 rounded-xs border border-line px-1.5 py-px text-[0.625rem] uppercase tracking-[0.08em] text-dim">
-                      Lavandería
-                    </span>
-                  )}
-                </span>
+                <span className="text-sm text-cream">{row.label}</span>
                 <span className="truncate text-sm text-muted">{row.by}</span>
                 <span className="text-sm text-muted">{formatDate(new Date(row.at))}</span>
                 <span className="tnum text-sm text-muted">{formatTime(new Date(row.at))}</span>

@@ -20,11 +20,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       router.replace("/admin/login");
       return;
     }
-    const aseoAllowed =
-      pathname.startsWith("/admin/aseo") ||
-      pathname.startsWith("/admin/lavanderia") ||
-      pathname.startsWith("/admin/blancos");
-    if (user.role === "aseo" && !aseoAllowed) {
+    if (user.role === "aseo" && !pathname.startsWith("/admin/aseo")) {
       router.replace("/admin/aseo");
     }
   }, [isLogin, hydrated, user, pathname, router]);

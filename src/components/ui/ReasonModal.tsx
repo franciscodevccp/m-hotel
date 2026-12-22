@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Modal reutilizable que pide un motivo antes de una acción sensible
- * (anular, cancelar, ajustar, quitar de lista negra). Pedido del cliente para
+ * (anular, cancelar, ajustar). Pedido del cliente para
  * trazabilidad: nada relevante se modifica sin dejar constancia de por qué.
  * Admite motivos sugeridos (chips) y motivo libre.
  */

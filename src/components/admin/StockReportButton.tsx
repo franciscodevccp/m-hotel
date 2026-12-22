@@ -12,8 +12,8 @@ import type { Product, ProductCategory } from "@/types";
 
 const FAMILY_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "Todo el recinto" },
-  { value: "carta", label: "Carta / room service" },
-  { value: "sexshop", label: "Sexshop" },
+  { value: "carta", label: "Room service" },
+  { value: "sexshop", label: "Boutique" },
   { value: "insumo", label: "Insumos" },
 ];
 

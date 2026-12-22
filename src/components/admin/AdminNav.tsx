@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAdminTheme } from "@/lib/adminTheme";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import type { AdminArea, Role } from "@/types";
+import type { Role } from "@/types";
 
 interface NavLink {
   href: string;
@@ -25,8 +25,9 @@ const ADMIN: Role[] = ["admin"];
 const STAFF: Role[] = ["recepcion", "admin", "encargado"];
 const STOCK: Role[] = ["encargado", "admin"];
 
-// Área Motel: operación del recinto. Recepción ve un subconjunto (sin precios,
-// reportes ni configuración).
+// Núcleo (etapa 1) primero; las etapas 2 y 3 de la propuesta van al final,
+// con su título a la vista. Recepción ve un subconjunto (sin precios, reportes
+// ni configuración).
 const MOTEL_GROUPS: NavGroup[] = [
   {
     title: "Operación",
@@ -38,18 +39,6 @@ const MOTEL_GROUPS: NavGroup[] = [
       { href: "/admin/caja", label: "Caja y turnos", roles: BOTH },
       { href: "/admin/room-service", label: "Room service", roles: STAFF },
       { href: "/admin/limpieza", label: "Limpieza", roles: STAFF },
-      { href: "/admin/lavanderia", label: "Lavandería", roles: STAFF },
-      { href: "/admin/blancos", label: "Blancos", roles: STAFF },
-      { href: "/admin/anomalias", label: "Anomalías", roles: STAFF },
-    ],
-  },
-  {
-    title: "Inventario",
-    links: [
-      { href: "/admin/compras", label: "Ingreso de stock", roles: STOCK },
-      { href: "/admin/inventario", label: "Productos y stock", roles: STAFF },
-      { href: "/admin/bodegas", label: "Bodegas y traspasos", roles: STAFF },
-      { href: "/admin/paquetes", label: "Paquetes", roles: ADMIN },
     ],
   },
   {
@@ -59,9 +48,7 @@ const MOTEL_GROUPS: NavGroup[] = [
   {
     title: "Reportes",
     links: [
-      { href: "/admin/gerencia", label: "Panel gerencial", roles: ADMIN },
-      { href: "/admin/reportes", label: "Reportes y gráficas", roles: ADMIN },
-      { href: "/admin/personal", label: "Personal", roles: ADMIN },
+      { href: "/admin/reportes", label: "Lo más vendido", roles: ADMIN },
       { href: "/admin/cortes", label: "Cortes de caja", roles: ADMIN },
     ],
   },
@@ -69,34 +56,23 @@ const MOTEL_GROUPS: NavGroup[] = [
     title: "Configuración",
     links: [
       { href: "/admin/configuracion", label: "Configuración", roles: ADMIN },
-      { href: "/admin/qr-habitaciones", label: "QR de habitaciones", roles: ADMIN },
       { href: "/admin/auditoria", label: "Auditoría", roles: ADMIN },
     ],
   },
-];
-
-// Área Tienda online: inventario y precios del sexshop, separados del motel.
-const TIENDA_GROUPS: NavGroup[] = [
   {
-    title: "Tienda online",
+    title: "Etapa 2 · opcional",
     links: [
-      { href: "/admin/tienda", label: "Resumen", roles: ADMIN },
-      { href: "/admin/pedidos", label: "Pedidos", roles: ADMIN },
-      { href: "/admin/inventario", label: "Inventario y precios", roles: ADMIN },
-      { href: "/admin/categorias", label: "Categorías", roles: ADMIN },
+      { href: "/admin/compras", label: "Ingreso de stock", roles: STOCK },
+      { href: "/admin/inventario", label: "Productos y stock", roles: STAFF },
+      { href: "/admin/bodegas", label: "Bodegas y traspasos", roles: STAFF },
     ],
   },
   {
-    title: "Crecimiento",
+    title: "Etapa 3 · opcional",
     links: [
-      { href: "/admin/cupones", label: "Cupones", roles: ADMIN },
-      { href: "/admin/clientes", label: "Clientes", roles: ADMIN },
-      { href: "/admin/reportes-tienda", label: "Reportes", roles: ADMIN },
+      { href: "/admin/gerencia", label: "Panel gerencial", roles: ADMIN },
+      { href: "/admin/personal", label: "Personal", roles: ADMIN },
     ],
-  },
-  {
-    title: "Configuración",
-    links: [{ href: "/admin/configuracion-tienda", label: "Configuración", roles: ADMIN }],
   },
 ];
 
@@ -104,59 +80,52 @@ const TIENDA_GROUPS: NavGroup[] = [
 const ASEO_GROUPS: NavGroup[] = [
   {
     title: "Aseo",
-    links: [
-      { href: "/admin/aseo", label: "Mis habitaciones", roles: ["aseo"] },
-      { href: "/admin/lavanderia", label: "Lavandería", roles: ["aseo"] },
-      { href: "/admin/blancos", label: "Blancos", roles: ["aseo"] },
-    ],
+    links: [{ href: "/admin/aseo", label: "Mis habitaciones", roles: ["aseo"] }],
   },
 ];
 
-// Área del dueño: vista gerencial de solo lectura.
+// Área del dueño: vista de solo lectura.
 const DUENO: Role[] = ["dueno"];
 const DUENO_GROUPS: NavGroup[] = [
   {
-    title: "Gerencia",
-    links: [
-      { href: "/admin/gerencia", label: "Panel gerencial", roles: DUENO },
-      { href: "/admin/reportes", label: "Reportes y gráficas", roles: DUENO },
-      { href: "/admin/cortes", label: "Cortes de caja", roles: DUENO },
-    ],
+    title: "Operación",
+    links: [{ href: "/admin/habitaciones", label: "Habitaciones", roles: DUENO }],
   },
   {
-    title: "Operación",
+    title: "Reportes",
     links: [
-      { href: "/admin/habitaciones", label: "Habitaciones", roles: DUENO },
-      { href: "/admin/personal", label: "Personal", roles: DUENO },
+      { href: "/admin/reportes", label: "Lo más vendido", roles: DUENO },
+      { href: "/admin/cortes", label: "Cortes de caja", roles: DUENO },
     ],
   },
   {
     title: "Control",
     links: [{ href: "/admin/auditoria", label: "Auditoría", roles: DUENO }],
   },
+  {
+    title: "Etapa 3 · opcional",
+    links: [
+      { href: "/admin/gerencia", label: "Panel gerencial", roles: DUENO },
+      { href: "/admin/personal", label: "Personal", roles: DUENO },
+    ],
+  },
 ];
-
-const AREA_HOME: Record<AdminArea, string> = { motel: "/admin", tienda: "/admin/tienda" };
 
 export function AdminNav() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, area, setArea, logout } = useSession();
+  const { user, logout } = useSession();
   const { theme, toggle } = useAdminTheme();
 
   const isActive = (href: string) =>
-    href === "/admin" || href === "/admin/tienda"
-      ? pathname === href
-      : pathname.startsWith(href);
+    href === "/admin" ? pathname === href : pathname.startsWith(href);
 
   const baseGroups =
     user?.role === "aseo"
       ? ASEO_GROUPS
       : user?.role === "dueno"
         ? DUENO_GROUPS
-        : user?.role === "admin" && area === "tienda"
-          ? TIENDA_GROUPS
-          : MOTEL_GROUPS;
+        : MOTEL_GROUPS;
 
   const visibleGroups = baseGroups
     .map((group) => ({
@@ -167,35 +136,11 @@ export function AdminNav() {
 
   const flatLinks = visibleGroups.flatMap((group) => group.links);
   const initial = (user?.name ?? "M").charAt(0).toUpperCase();
-  const isAdmin = user?.role === "admin";
 
   function signOut() {
     logout();
     router.push("/admin/login");
   }
-
-  function switchArea(next: AdminArea) {
-    setArea(next);
-    router.push(AREA_HOME[next]);
-  }
-
-  const AreaSwitch = isAdmin ? (
-    <div className="flex gap-1 rounded-sm border border-line bg-surface/60 p-1">
-      {(["motel", "tienda"] as AdminArea[]).map((a) => (
-        <button
-          key={a}
-          type="button"
-          onClick={() => switchArea(a)}
-          className={cn(
-            "flex-1 rounded-xs px-2 py-1.5 text-[0.7rem] font-medium uppercase tracking-[0.1em] transition-colors",
-            area === a ? "bg-gold text-bg" : "text-muted hover:text-cream",
-          )}
-        >
-          {a === "motel" ? "Motel" : "Tienda"}
-        </button>
-      ))}
-    </div>
-  ) : null;
 
   return (
     <>
@@ -207,8 +152,6 @@ export function AdminNav() {
             <span className="kicker text-dim">Panel</span>
           </div>
         </div>
-
-        {isAdmin && <div className="mt-4 px-4">{AreaSwitch}</div>}
 
         <nav className="mt-4 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
           {visibleGroups.map((group) => (
@@ -289,7 +232,6 @@ export function AdminNav() {
             </button>
           </div>
         </div>
-        {isAdmin && <div className="px-3 pb-2">{AreaSwitch}</div>}
         <nav className="flex gap-1 overflow-x-auto px-3 pb-2">
           {flatLinks.map((link) => (
             <Link

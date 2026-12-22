@@ -2,9 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AccountMenu } from "@/components/public/AccountMenu";
 import { buttonStyles } from "@/components/ui/Button";
-import { useVisitor } from "@/lib/visitor";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -12,13 +10,9 @@ const NAV = [
   { href: "/#categorias", label: "Categorías" },
   { href: "/#servicios", label: "Servicios" },
   { href: "/#experiencia", label: "Experiencia" },
-  { href: "/carta", label: "Carta" },
-  { href: "/sexshop", label: "Sexshop" },
 ];
 
 export function SiteHeader() {
-  const { visitor, signOut } = useVisitor();
-  const registered = visitor?.mode === "registered";
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -64,16 +58,12 @@ export function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-4">
-          {registered ? (
-            <AccountMenu />
-          ) : (
-            <Link
-              href="/admin/login"
-              className="hidden text-xs uppercase tracking-[0.16em] text-dim transition-colors hover:text-muted sm:inline"
-            >
-              Acceso
-            </Link>
-          )}
+          <Link
+            href="/admin/login"
+            className="hidden text-xs uppercase tracking-[0.16em] text-dim transition-colors hover:text-muted sm:inline"
+          >
+            Acceso
+          </Link>
           <Link
             href="/reservar"
             className={cn(buttonStyles({ variant: "primary", size: "sm" }), "hidden sm:inline-flex")}
@@ -119,15 +109,6 @@ export function SiteHeader() {
                 {link.label}
               </Link>
             ))}
-            {registered && (
-              <Link
-                href="/cuenta"
-                onClick={() => setOpen(false)}
-                className="font-display text-4xl text-gold"
-              >
-                Mi cuenta
-              </Link>
-            )}
           </nav>
           <div className="mt-auto flex flex-col gap-3">
             <Link
@@ -137,26 +118,13 @@ export function SiteHeader() {
             >
               Reservar
             </Link>
-            {registered ? (
-              <button
-                type="button"
-                onClick={() => {
-                  signOut();
-                  setOpen(false);
-                }}
-                className={buttonStyles({ variant: "secondary", size: "lg" })}
-              >
-                Cerrar sesión
-              </button>
-            ) : (
-              <Link
-                href="/admin/login"
-                onClick={() => setOpen(false)}
-                className={buttonStyles({ variant: "secondary", size: "lg" })}
-              >
-                Acceso al panel
-              </Link>
-            )}
+            <Link
+              href="/admin/login"
+              onClick={() => setOpen(false)}
+              className={buttonStyles({ variant: "secondary", size: "lg" })}
+            >
+              Acceso al panel
+            </Link>
           </div>
         </div>
       )}

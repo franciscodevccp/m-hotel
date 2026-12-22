@@ -1,6 +1,5 @@
 import {
   cashDiff,
-  expensesDiff,
   ingresosTotales,
   lineDiff,
   utilidadTurno,
@@ -33,13 +32,12 @@ function Section({ title }: { title: string }) {
   );
 }
 
-/** Réplica visual del corte de caja que imprime el cliente. Layout angosto tipo ticket. */
+/** Detalle del corte de caja en pantalla. Layout angosto tipo ticket. */
 export function CorteTicket({ shift, items }: { shift: Shift; items: ShiftItem[] }) {
   const cDiff = cashDiff(shift);
   const dDiff = lineDiff(shift.debit);
   const crDiff = lineDiff(shift.credit);
   const trDiff = lineDiff(shift.transfer);
-  const eDiff = expensesDiff(shift);
 
   return (
     <div className="mx-auto max-w-xs bg-surface-2 px-5 py-6">
@@ -73,11 +71,6 @@ export function CorteTicket({ shift, items }: { shift: Shift; items: ShiftItem[]
       <TLine label="Abonos deber" value={formatCLP(shift.transfer.expected)} tone="dim" />
       <TLine label="Diferencia" value={trDiff === 0 ? "—" : formatCLP(trDiff)} tone={trDiff !== 0 ? "alert" : undefined} />
 
-      <Section title="Gastos" />
-      <TLine label="Real" value={formatCLP(shift.expenses.real)} />
-      <TLine label="Deber" value={formatCLP(shift.expenses.expected)} tone="dim" />
-      <TLine label="Diferencia" value={eDiff === 0 ? "—" : formatCLP(eDiff)} tone={eDiff !== 0 ? "alert" : undefined} />
-
       <Section title="Artículos y servicios vendidos" />
       {items.length === 0 ? (
         <p className="py-1 text-xs text-muted">Sin ventas de productos en el turno.</p>
@@ -92,7 +85,6 @@ export function CorteTicket({ shift, items }: { shift: Shift; items: ShiftItem[]
 
       <div className="mt-4 space-y-0.5 border-t border-dashed border-line pt-3">
         <TLine label="Ingresos totales" value={formatCLP(ingresosTotales(shift))} />
-        <TLine label="Gastos totales" value={formatCLP(shift.expenses.real)} />
         <div className="flex items-baseline justify-between gap-4 py-1">
           <span className="kicker text-cream">Utilidad del turno</span>
           <span className="tnum text-sm text-gold">{formatCLP(utilidadTurno(shift))}</span>

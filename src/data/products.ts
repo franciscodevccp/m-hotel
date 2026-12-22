@@ -119,7 +119,8 @@ export const SEED_PRODUCTS: Product[] = SORTED_INVENTORY.map((item) => {
     sku: item.barcode,
     name: item.name,
     category: item.family,
-    group: item.group,
+    // Los productos de obsequio se muestran junto a las amenidades.
+    group: item.group === "Cortesías" ? "Amenidades" : item.group,
     price: item.price,
     cost: item.cost,
     stock,

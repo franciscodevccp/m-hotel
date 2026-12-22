@@ -27,8 +27,8 @@ import type {
 } from "@/types";
 
 const CATEGORY_LABELS: Record<ProductCategory, string> = {
-  sexshop: "Sexshop",
-  carta: "Carta / room service",
+  sexshop: "Boutique",
+  carta: "Room service",
   bebestible: "Bebestible",
   snack: "Snack",
   amenidad: "Amenidad",
@@ -36,9 +36,12 @@ const CATEGORY_LABELS: Record<ProductCategory, string> = {
   otro: "Otro",
 };
 
+// Canales que opera el recinto: venta en recepción y pedidos a la habitación.
+const CHANNELS: SalesChannel[] = ["presencial", "room_service"];
+
 const CHANNEL_LABELS: Record<SalesChannel, string> = {
   presencial: "Recepción",
-  online: "Tienda online",
+  online: "Venta en línea",
   room_service: "Room service",
 };
 
@@ -100,7 +103,7 @@ function emptyProduct(family: ProductCategory): Product {
     stock: 0,
     centralStock: 0,
     lowStockThreshold: isSupply ? 8 : 10,
-    channels: isShop ? ["online", "presencial"] : isSupply ? [] : ["room_service"],
+    channels: isShop ? ["presencial"] : isSupply ? [] : ["room_service"],
     ageRestricted: isShop,
     image: null,
     description: "",
@@ -110,12 +113,11 @@ function emptyProduct(family: ProductCategory): Product {
 
 export default function InventarioPage() {
   const { products, movements, transfers, addProduct, updateProduct, adjustStock } = useAppStore();
-  const { user, area } = useSession();
+  const { user } = useSession();
   const canManage = user?.role === "admin";
   const actor = user ? { name: user.name, role: user.role } : undefined;
-  // Motel = carta o insumos (toggle); Tienda online = sexshop.
-  const [motelFamily, setMotelFamily] = useState<"carta" | "insumo">("carta");
-  const family: ProductCategory = area === "tienda" ? "sexshop" : motelFamily;
+  // Familia a la vista: productos de room service, boutique o insumos.
+  const [family, setFamily] = useState<"carta" | "sexshop" | "insumo">("carta");
   const isSupplies = family === "insumo";
 
   const [editing, setEditing] = useState<Product | null>(null);
@@ -139,7 +141,7 @@ export default function InventarioPage() {
     setPage(0);
   }
 
-  // El inventario muestra solo la familia del área activa.
+  // El inventario muestra solo la familia seleccionada.
   const familyProducts = useMemo(
     () => products.filter((p) => p.category === family),
     [products, family],
@@ -192,7 +194,7 @@ export default function InventarioPage() {
   const safePage = Math.min(page, pageCount - 1);
   const pageItems = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
 
-  // Al cambiar de área o familia, reinicia filtros, orden y página.
+  // Al cambiar de familia, reinicia filtros, orden y página.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset al cambiar de familia
     setGroupFilter("all");
@@ -223,11 +225,11 @@ export default function InventarioPage() {
           <span className="kicker text-gold">Inventario</span>
           <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">Productos y stock</h1>
           <p className="mt-2 text-sm text-muted">
-            {area === "tienda"
-              ? "Catálogo y stock de la tienda online (sexshop). Comparte inventario con la venta en recepción."
-              : isSupplies
-                ? "Insumos de aseo, operativos, lavandería, blancos y cortesías del recinto."
-                : "Carta de room service y venta en recepción. El sexshop se gestiona en la tienda online."}
+            {isSupplies
+              ? "Insumos de aseo, operativos, lavandería, blancos y amenidades del recinto."
+              : family === "sexshop"
+                ? "Productos de boutique que se venden en recepción y en pedidos a la habitación."
+                : "Productos de room service y venta en recepción."}
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
@@ -239,17 +241,16 @@ export default function InventarioPage() {
         </div>
       </div>
 
-      {area !== "tienda" && (
-        <SegmentedToggle
-          segments={[
-            { value: "carta", label: "Carta" },
-            { value: "insumo", label: "Insumos" },
-          ]}
-          value={motelFamily}
-          onChange={(v) => setMotelFamily(v)}
-          className="mb-6 w-full sm:max-w-xs"
-        />
-      )}
+      <SegmentedToggle
+        segments={[
+          { value: "carta", label: "Room service" },
+          { value: "sexshop", label: "Boutique" },
+          { value: "insumo", label: "Insumos" },
+        ]}
+        value={family}
+        onChange={(v) => setFamily(v)}
+        className="mb-6 w-full sm:max-w-md"
+      />
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="flex flex-col border border-line bg-surface/40 p-4">
@@ -386,8 +387,11 @@ export default function InventarioPage() {
                   </p>
                   <p className="truncate text-xs text-dim">
                     {p.group ? `${p.group} · ` : ""}
-                    {p.channels.length > 0
-                      ? p.channels.map((c) => CHANNEL_LABELS[c]).join(" · ")
+                    {p.channels.some((c) => CHANNELS.includes(c))
+                      ? p.channels
+                          .filter((c) => CHANNELS.includes(c))
+                          .map((c) => CHANNEL_LABELS[c])
+                          .join(" · ")
                       : "Uso interno"}
                     {!isSupplies && (PRODUCT_SALES_30D[p.id] ?? 0) === 0 && p.active && (
                       <span className="text-dim"> · Sin ventas 30 d</span>
@@ -568,7 +572,7 @@ export default function InventarioPage() {
             <div>
               <span className="kicker text-dim">Canales de venta</span>
               <div className="mt-2 flex gap-2">
-                {(["presencial", "online", "room_service"] as SalesChannel[]).map((ch) => {
+                {CHANNELS.map((ch) => {
                   const on = editing.channels.includes(ch);
                   return (
                     <button
@@ -665,20 +669,18 @@ export default function InventarioPage() {
 const MOVEMENT_LABELS: Record<MovementType, string> = {
   ingreso: "Ingreso",
   venta_presencial: "Venta recepción",
-  venta_online: "Venta online",
+  venta_online: "Venta en línea",
   ajuste: "Ajuste",
   traspaso: "Traspaso entre bodegas",
 };
 
 /** Clasificación operacional del movimiento (para métricas y filtro). */
-type MovementKind = "ingreso" | "venta" | "cortesia" | "interno" | "traspaso" | "ajuste";
+type MovementKind = "ingreso" | "venta" | "traspaso" | "ajuste";
 
 function movementKind(m: InventoryMovement): MovementKind {
   if (m.type === "ingreso") return "ingreso";
   if (m.type === "venta_presencial" || m.type === "venta_online") return "venta";
   if (m.type === "traspaso") return "traspaso";
-  if (m.refId === "consumo-interno") return "interno";
-  if (m.refId?.startsWith("cortesia") || m.refId?.startsWith("aseo")) return "cortesia";
   return "ajuste";
 }
 
@@ -686,16 +688,14 @@ const KIND_FILTERS: { value: string; label: string }[] = [
   { value: "all", label: "Todos los movimientos" },
   { value: "ingreso", label: "Ingresos de stock" },
   { value: "venta", label: "Ventas" },
-  { value: "cortesia", label: "Cortesías y aseo" },
-  { value: "interno", label: "Consumo interno" },
   { value: "traspaso", label: "Traspasos entre bodegas" },
   { value: "ajuste", label: "Ajustes y regularización" },
 ];
 
 const MOVEMENT_FAMILY_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "Todo el recinto" },
-  { value: "carta", label: "Carta / room service" },
-  { value: "sexshop", label: "Sexshop" },
+  { value: "carta", label: "Room service" },
+  { value: "sexshop", label: "Boutique" },
   { value: "insumo", label: "Insumos" },
 ];
 
@@ -745,8 +745,6 @@ function MovementsModal({
     const acc = {
       ingreso: { units: 0, value: 0 },
       venta: { units: 0, value: 0 },
-      cortesia: { units: 0, value: 0 },
-      interno: { units: 0, value: 0 },
       traspaso: { units: 0, value: 0 },
       ajuste: { units: 0, value: 0 },
     };
@@ -755,18 +753,18 @@ function MovementsModal({
       const k = movementKind(m);
       const units = Math.abs(m.quantity);
       acc[k].units += units;
-      // Ventas a precio; el resto al costo (insumo/cortesía entregada).
+      // Ventas a precio; el resto al costo.
       acc[k].value += units * (k === "venta" ? (p?.price ?? 0) : (p?.cost ?? 0));
     }
     return acc;
   }, [universe, byId]);
 
-  // Mayores salidas (ventas + cortesías) por producto, para el ranking.
+  // Mayores salidas (ventas) por producto, para el ranking.
   const topOut = useMemo(() => {
     const out = new Map<string, number>();
     for (const m of universe) {
       const k = movementKind(m);
-      if (k !== "venta" && k !== "cortesia") continue;
+      if (k !== "venta") continue;
       out.set(m.productId, (out.get(m.productId) ?? 0) + Math.abs(m.quantity));
     }
     return [...out.entries()]
@@ -852,7 +850,6 @@ function MovementsModal({
       const summary: [string, string][] = [
         ["Ingresos de stock", `${metrics.ingreso.units} un.`],
         ["Ventas", `${metrics.venta.units} un. · ${formatCLP(metrics.venta.value)}`],
-        ["Cortesías y aseo (costo)", `${metrics.cortesia.units} un. · ${formatCLP(metrics.cortesia.value)}`],
         ["Traspasos entre bodegas", `${metrics.traspaso.units} un.`],
         ["Ajustes y regularización", `${metrics.ajuste.units} un.`],
       ];
@@ -894,18 +891,15 @@ function MovementsModal({
             <p className="tnum mt-0.5 text-xs text-gold">{formatCLP(metrics.venta.value)}</p>
           </div>
           <div className="border border-line bg-surface/40 p-3.5">
-            <p className="kicker text-dim">Cortesías y aseo</p>
-            <p className="tnum mt-1.5 font-display text-xl text-cream">
-              {metrics.cortesia.units} <span className="text-sm text-dim">un.</span>
-            </p>
-            <p className="tnum mt-0.5 text-xs text-muted">
-              costo {formatCLP(metrics.cortesia.value)}
-            </p>
-          </div>
-          <div className="border border-line bg-surface/40 p-3.5">
             <p className="kicker text-dim">Traspasos</p>
             <p className="tnum mt-1.5 font-display text-xl text-cream">
               {metrics.traspaso.units} <span className="text-sm text-dim">un.</span>
+            </p>
+          </div>
+          <div className="border border-line bg-surface/40 p-3.5">
+            <p className="kicker text-dim">Ajustes</p>
+            <p className="tnum mt-1.5 font-display text-xl text-cream">
+              {metrics.ajuste.units} <span className="text-sm text-dim">un.</span>
             </p>
           </div>
         </div>
@@ -969,7 +963,7 @@ function MovementsModal({
 
           {/* Mayores salidas del período */}
           <div className="border border-line bg-surface/40 p-4">
-            <p className="kicker text-dim">Mayores salidas (ventas + cortesías)</p>
+            <p className="kicker text-dim">Mayores salidas (ventas)</p>
             {topOut.length === 0 ? (
               <p className="mt-3 text-sm text-dim">Sin salidas registradas.</p>
             ) : (
@@ -993,8 +987,8 @@ function MovementsModal({
               </ul>
             )}
             <p className="mt-4 text-xs leading-relaxed text-dim">
-              Las ventas se valorizan a precio de venta; cortesías e insumos, al costo. La
-              regularización de la carga inicial queda en “Ajustes”.
+              Las ventas se valorizan a precio de venta. La regularización de la carga inicial
+              queda en “Ajustes”.
             </p>
           </div>
         </div>

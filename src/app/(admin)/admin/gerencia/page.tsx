@@ -2,18 +2,15 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Select } from "@/components/ui/Select";
 import { useSession } from "@/lib/session";
-import { useAppStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
-import { TabClientes } from "./_components/TabClientes";
 import { TabHabitaciones } from "./_components/TabHabitaciones";
 import { TabInventario } from "./_components/TabInventario";
 import { TabLimpieza } from "./_components/TabLimpieza";
 import { TabResumen } from "./_components/TabResumen";
 import { TabVentas } from "./_components/TabVentas";
 
-type TabId = "resumen" | "ventas" | "habitaciones" | "limpieza" | "inventario" | "clientes";
+type TabId = "resumen" | "ventas" | "habitaciones" | "limpieza" | "inventario";
 
 const TABS: { id: TabId; label: string }[] = [
   { id: "resumen", label: "Resumen" },
@@ -21,14 +18,11 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "habitaciones", label: "Habitaciones" },
   { id: "limpieza", label: "Limpieza" },
   { id: "inventario", label: "Inventario" },
-  { id: "clientes", label: "Clientes" },
 ];
 
 export default function GerenciaPage() {
-  const { branches } = useAppStore();
   const { user } = useSession();
   const [tab, setTab] = useState<TabId>("resumen");
-  const [branchId, setBranchId] = useState(branches[0]?.id ?? "limache");
 
   // Estadísticas y gestión es material de Administración y del Dueño.
   if (user && user.role !== "admin" && user.role !== "dueno") {
@@ -51,26 +45,15 @@ export default function GerenciaPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <span className="kicker text-gold">Gerencia</span>
-          <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">
-            Estadísticas y gestión
-          </h1>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
-            Indicadores y reportes para la toma de decisiones: ventas, habitaciones, limpieza,
-            inventario y clientes, con comparativos históricos y alertas.
-          </p>
-        </div>
-        <div className="w-full sm:w-56">
-          <label className="kicker text-dim">Sucursal</label>
-          <Select
-            value={branchId}
-            onValueChange={setBranchId}
-            ariaLabel="Sucursal"
-            options={branches.map((b) => ({ value: b.id, label: b.name }))}
-          />
-        </div>
+      <div className="mb-6">
+        <span className="kicker text-gold">Gerencia</span>
+        <h1 className="mt-3 font-display text-3xl text-cream sm:text-4xl">
+          Estadísticas y gestión
+        </h1>
+        <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted">
+          Indicadores y reportes para la toma de decisiones: ventas, habitaciones, limpieza e
+          inventario, con comparativos históricos y alertas.
+        </p>
       </div>
 
       {/* Pestañas del módulo */}
@@ -97,7 +80,6 @@ export default function GerenciaPage() {
       {tab === "habitaciones" && <TabHabitaciones />}
       {tab === "limpieza" && <TabLimpieza />}
       {tab === "inventario" && <TabInventario />}
-      {tab === "clientes" && <TabClientes />}
 
       <div className="mt-8 flex flex-wrap items-baseline justify-between gap-3 border-t border-line pt-5">
         <p className="max-w-2xl text-xs leading-relaxed text-dim">
@@ -109,7 +91,7 @@ export default function GerenciaPage() {
           href="/admin/reportes"
           className="text-xs uppercase tracking-[0.16em] text-gold transition-colors hover:text-gold-soft"
         >
-          Reportes del turno en vivo →
+          Lo más vendido →
         </Link>
       </div>
     </div>

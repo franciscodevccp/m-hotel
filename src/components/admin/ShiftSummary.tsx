@@ -1,10 +1,4 @@
-import {
-  cashDiff,
-  cardDiff,
-  expensesDiff,
-  ingresosTotales,
-  utilidadTurno,
-} from "@/lib/cash";
+import { cashDiff, cardDiff, ingresosTotales, utilidadTurno } from "@/lib/cash";
 import { formatCLP, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { CashLine, Shift, Transaction } from "@/types";
@@ -73,7 +67,6 @@ export function ShiftSummary({
         <LineRow label="Tarjeta débito" line={shift.debit} />
         <LineRow label="Tarjeta crédito" line={shift.credit} />
         <LineRow label="Transferencia" line={shift.transfer} />
-        <LineRow label="Gastos" line={shift.expenses} />
       </div>
 
       <dl className="mt-5 space-y-2 border-t border-line pt-4">
@@ -127,12 +120,6 @@ export function ShiftSummary({
             Revisa los cobros del turno antes de cerrar.
           </p>
         </div>
-      )}
-
-      {expensesDiff(shift) !== 0 && (
-        <p className="mt-3 text-xs text-dim">
-          Diferencia en gastos: {formatCLP(expensesDiff(shift))}.
-        </p>
       )}
     </div>
   );

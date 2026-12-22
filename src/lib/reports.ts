@@ -1,5 +1,5 @@
 import { getCategory, isBlackLine } from "@/lib/pricing";
-import type { CategoryId, InventoryMovement, Product, Reservation, Transaction } from "@/types";
+import type { CategoryId, InventoryMovement, Product, Reservation } from "@/types";
 
 // Selectores de reportes derivados del estado real del store. Cada uno se mueve
 // solo cuando ocurre la operación correspondiente (reserva, pago, venta).
@@ -23,31 +23,6 @@ export function ingresosPorCategoria(reservations: Reservation[]) {
     monto: byCat.get(id) ?? 0,
     black: isBlackLine(id),
   }));
-}
-
-/** Ingresos por canal: hospedaje (pagos), tienda física y tienda online (productos). */
-export function ventasPorCanal(
-  transactions: Transaction[],
-  movements: InventoryMovement[],
-  products: Product[],
-) {
-  const byId = new Map(products.map((p) => [p.id, p]));
-  const hospedaje = transactions.reduce((sum, t) => sum + t.amount, 0);
-  let presencial = 0;
-  let online = 0;
-  for (const m of movements) {
-    if (m.type !== "venta_presencial" && m.type !== "venta_online") continue;
-    const product = byId.get(m.productId);
-    if (!product) continue;
-    const monto = Math.abs(m.quantity) * product.price;
-    if (m.type === "venta_online") online += monto;
-    else presencial += monto;
-  }
-  return [
-    { canal: "Hospedaje", monto: hospedaje },
-    { canal: "Tienda física", monto: presencial },
-    { canal: "Tienda online", monto: online },
-  ];
 }
 
 export interface TopProduct {

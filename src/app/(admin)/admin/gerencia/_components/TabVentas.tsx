@@ -16,7 +16,7 @@ import {
   ventasUltimosDias,
 } from "@/lib/management";
 import { useAppStore } from "@/lib/store";
-import { AXIS, ChartCard, GOLD, GOLD_DIM, GRID, Meter, shortCLP, StatCard, STONE, tooltipStyle, tooltipText, WINE } from "./charts";
+import { AXIS, ChartCard, GOLD, GOLD_DIM, GRID, Meter, shortCLP, StatCard, STONE, tooltipStyle, tooltipText } from "./charts";
 
 export function TabVentas() {
   const { shift, transactions } = useAppStore();
@@ -34,7 +34,6 @@ export function TabVentas() {
         dia: s.date.slice(8),
         hospedaje: s.revenueRooms,
         productos: s.revenueProducts,
-        tienda: s.revenueShop,
       })),
     [],
   );
@@ -74,8 +73,7 @@ export function TabVentas() {
               labelFormatter={(l) => `Día ${l}`}
             />
             <Bar dataKey="hospedaje" name="Hospedaje" stackId="v" fill={GOLD} />
-            <Bar dataKey="productos" name="Productos" stackId="v" fill={GOLD_DIM} />
-            <Bar dataKey="tienda" name="Tienda online" stackId="v" fill={WINE} radius={[2, 2, 0, 0]} />
+            <Bar dataKey="productos" name="Productos" stackId="v" fill={GOLD_DIM} radius={[2, 2, 0, 0]} />
           </BarChart>
         </ChartCard>
 

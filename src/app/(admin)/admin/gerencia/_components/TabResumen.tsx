@@ -71,7 +71,7 @@ export function TabResumen() {
     <div className="space-y-6">
       {/* KPIs de cabecera */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard label="Ventas de hoy" value={formatCLP(hoy)} accent hint="Hospedaje + productos + tienda" />
+        <StatCard label="Ventas de hoy" value={formatCLP(hoy)} accent hint="Hospedaje + productos" />
         <StatCard
           label="Ventas del mes (al 9)"
           value={formatCLP(comparativo.actual)}
@@ -118,7 +118,7 @@ export function TabResumen() {
         )}
       </section>
 
-      <ChartCard title="Ventas últimos 30 días" hint="Total diario (hospedaje + productos + tienda).">
+      <ChartCard title="Ventas últimos 30 días" hint="Total diario (hospedaje + productos).">
         <BarChart data={last30} margin={{ left: 0, right: 8 }}>
           <CartesianGrid stroke={GRID} vertical={false} />
           <XAxis dataKey="dia" stroke={AXIS} fontSize={10} tickLine={false} axisLine={false} interval={4} />
